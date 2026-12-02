@@ -304,7 +304,7 @@ function viewList() {
   renderRows();
   $app.replaceChildren(
     h('div', { class: 'top' }, h('h1', { text: 'Товары сайта' }), h('div', { class: 'btns' },
-      h('button', { class: 'small', onclick: openList }, 'Обновить'), h('button', { class: 'small', onclick: logout }, 'Выйти'))),
+      h('button', { class: 'small', onclick: viewRequisites }, 'Реквизиты'), h('button', { class: 'small', onclick: openList }, 'Обновить'), h('button', { class: 'small', onclick: logout }, 'Выйти'))),
     h('div', { class: 'wrap' }, search, tabs, body));
 }
 
@@ -603,6 +603,98 @@ function openEditor(item, coll) {
       item ? siteLinkEl(coll, d, false) : null,
       h('div', { class: 'card' }, ...parts)),
     h('div', { class: 'bar' }, h('div', { class: 'in' }, msg, dirtyMark, saveBtn)));
+  window.scrollTo(0, 0);
+}
+
+/* ---------------- реквизиты продавца (data/requisites.json) ---------------- */
+const REQ_PATH = 'data/requisites.json', SBP_PATH = 'images/sbp-qr.png';
+const REQ_FIELDS = [
+  ['name', 'Получатель (полное наименование)', true, 'Например: Индивидуальный предприниматель Фамилия Имя Отчество, или ООО «Название»'],
+  ['inn', 'ИНН', true, '10 цифр (организация) или 12 цифр (ИП)'],
+  ['kpp', 'КПП', false, 'Только у организаций. У ИП оставьте пустым — в счёте и в QR его не будет'],
+  ['ogrn', 'ОГРН / ОГРНИП', false, 'Печатается в счёте'],
+  ['address', 'Адрес', false, 'Печатается в счёте'],
+  ['account', 'Расчётный счёт', true, '20 цифр'],
+  ['bankName', 'Банк', true, 'Как в карточке предприятия'],
+  ['bic', 'БИК', true, '9 цифр'],
+  ['corrAccount', 'Корреспондентский счёт', true, '20 цифр'],
+  ['vatNote', 'Налоговая пометка', true, 'Например: Без НДС. Попадает в счёт и в назначение платежа'],
+  ['phone', 'Телефон', false, 'Печатается в счёте'],
+  ['email', 'E-mail', false, 'Печатается в счёте']
+];
+function reqProblems(r) {
+  const out = [], dg = v => String(v || '').replace(/[\s-]/g, '');
+  const need = (k, label, re) => { const v = k === 'name' || k === 'bankName' || k === 'vatNote' ? String(r[k] || '').trim() : dg(r[k]); if (!v || (re && !re.test(v))) out.push(label); };
+  need('name', 'Получатель'); need('inn', 'ИНН (10 или 12 цифр)', /^(\d{10}|\d{12})$/); need('account', 'Расчётный счёт (20 цифр)', /^\d{20}$/);
+  need('bankName', 'Банк'); need('bic', 'БИК (9 цифр)', /^\d{9}$/); need('corrAccount', 'Корр. счёт (20 цифр)', /^\d{20}$/); need('vatNote', 'Налоговая пометка');
+  if (dg(r.kpp) && !/^\d{9}$/.test(dg(r.kpp))) out.push('КПП (9 цифр или пусто)');
+  if (!out.length) {
+    const inn = dg(r.inn).split('').map(Number), k = w => w.reduce((s, x, i) => s + x * inn[i], 0) % 11 % 10;
+    const innOk = inn.length === 10 ? k([2,4,10,3,5,9,4,6,8]) === inn[9] : (k([7,2,4,10,3,5,9,4,6,8]) === inn[10] && k([3,7,2,4,10,3,5,9,4,6,8]) === inn[11]);
+    const key = (a, three) => (three + a).split('').reduce((s, c, i) => s + (Number(c) * [7,1,3][i % 3]) % 10, 0) % 10 === 0;
+    const bic = dg(r.bic);
+    if (!innOk) out.push('ИНН: не сходится контрольная сумма — проверьте цифры');
+    if (!key(dg(r.account), bic.slice(-3))) out.push('Расчётный счёт: ключ не сходится с БИК — проверьте цифры');
+    if (!key(dg(r.corrAccount), '0' + bic.slice(4, 6))) out.push('Корр. счёт: ключ не сходится с БИК — проверьте цифры');
+  }
+  return out;
+}
+async function viewRequisites() {
+  $app.replaceChildren(h('div', { class: 'wrap center', style: 'margin-top:20vh' }, h('span', { class: 'spin' }), 'Загружаю реквизиты…'));
+  let cur, data;
+  try {
+    cur = await gh(`${R}/contents/${REQ_PATH}?ref=${encodeURIComponent(BRANCH)}`);
+    data = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(cur.content.replace(/\n/g, '')), c => c.charCodeAt(0))));
+  } catch (e) {
+    if (e.status === 404) { cur = null; data = {}; }
+    else { $app.replaceChildren(h('div', { class: 'wrap' }, h('div', { class: 'msg err', text: explain(e) }), h('button', { onclick: viewList }, '← К списку'))); return; }
+  }
+  const inputs = {}, status = h('div'), msg = h('div', { class: 'msg', style: 'display:none' });
+  function refresh() {
+    const r = {}; for (const f of REQ_FIELDS) r[f[0]] = inputs[f[0]].value;
+    const pr = reqProblems(r);
+    status.replaceChildren(pr.length
+      ? h('div', { class: 'msg err' }, h('b', { text: 'Кнопка «Скачать счёт» и QR на сайте скрыты. Не хватает: ' }), pr.join('; '))
+      : h('div', { class: 'msg ok', text: 'Всё заполнено: на карточках товаров показываются QR и кнопка «Скачать счёт».' }));
+  }
+  const fields = REQ_FIELDS.map(f => { inputs[f[0]] = h('input', { type: 'text', value: data[f[0]] || '', autocomplete: 'off', oninput: refresh }); return field(f[1] + (f[2] ? ' *' : ''), inputs[f[0]], f[3]); });
+  const sbpInput = h('input', { type: 'file', accept: 'image/png,image/jpeg' });
+  const saveBtn = h('button', { class: 'primary' }, 'Сохранить реквизиты');
+  saveBtn.addEventListener('click', async () => {
+    msg.style.display = 'none';
+    const obj = Object.assign({}, data);
+    for (const f of REQ_FIELDS) obj[f[0]] = inputs[f[0]].value.trim();
+    for (const k of ['inn', 'kpp', 'account', 'bic', 'corrAccount']) obj[k] = obj[k].replace(/[\s-]/g, '');
+    if (obj.sbpQr === undefined) obj.sbpQr = SBP_PATH;
+    const pr = reqProblems(obj);
+    if (pr.length && !confirm('Реквизиты заполнены не полностью или с ошибкой:\n\n' + pr.join('\n') + '\n\nСохранить всё равно? QR и кнопка счёта на сайте останутся скрытыми.')) return;
+    saveBtn.disabled = true; saveBtn.replaceChildren(h('span', { class: 'spin' }), 'Сохраняю…');
+    try {
+      const file = sbpInput.files && sbpInput.files[0];
+      if (file) {
+        if (file.size > 1500000) throw Object.assign(new Error('Картинка QR слишком большая (больше 1,5 МБ).'), { soft: true });
+        let sha; try { sha = (await gh(`${R}/contents/${SBP_PATH}?ref=${encodeURIComponent(BRANCH)}`)).sha; } catch (e) { if (e.status !== 404) throw e; }
+        await gh(`${R}/contents/${SBP_PATH}`, { method: 'PUT', body: { message: 'Админка: QR СБП', content: await blobToB64(file), branch: BRANCH, sha } });
+      }
+      const body = { message: 'Админка: правка реквизитов продавца', content: utf8ToB64(JSON.stringify(obj, null, 2) + '\n'), branch: BRANCH };
+      if (cur) body.sha = cur.sha;
+      const res = await gh(`${R}/contents/${REQ_PATH}`, { method: 'PUT', body });
+      cur = res.content; data = obj; sbpInput.value = '';
+      msg.className = 'msg ok'; msg.textContent = 'Сохранено. На сайте реквизиты обновятся через 1–3 минуты.'; msg.style.display = '';
+    } catch (e) {
+      msg.className = 'msg ' + (e.soft ? 'info' : 'err'); msg.textContent = e.soft ? e.message : (e.status === 409 || e.status === 422 ? 'Реквизиты изменились в другом месте. Откройте раздел заново.' : explain(e)); msg.style.display = '';
+      if (e.status === 401) clearToken();
+    } finally { saveBtn.disabled = false; saveBtn.textContent = 'Сохранить реквизиты'; }
+  });
+  $app.replaceChildren(
+    h('div', { class: 'top' }, h('button', { class: 'small', onclick: viewList }, '← К списку'), h('h1', { text: 'Реквизиты' })),
+    h('div', { class: 'wrap' },
+      h('div', { class: 'hint', text: 'Реквизиты продавца для счёта и платёжного QR на карточках товаров. Их видят покупатели (они же печатаются в счёте). Поля со звёздочкой обязательны: пока они не заполнены, QR и кнопка «Скачать счёт» на сайте скрыты.' }),
+      status, h('div', { class: 'card' }, ...fields,
+        field('QR СБП из приложения банка (необязательно)', sbpInput, 'Картинка PNG или JPG. Если загрузить, на карточках появится блок «Оплата по СБП» с крупной суммой. Пока файла нет — блок скрыт.')),
+      h('div', { class: 'hint', text: 'Налоговая пометка попадает в счёт и в назначение платежа.' })),
+    h('div', { class: 'bar' }, h('div', { class: 'in' }, msg, saveBtn)));
+  refresh();
   window.scrollTo(0, 0);
 }
 
