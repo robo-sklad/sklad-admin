@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: http://localhost:* http://127.0.0.1:* data: blob:; connect-src https://api.github.com http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
+<title>Админка ЧПУ-склад</title>
+<style>
+  :root { --blue:#0d6efd; --bg:#f3f5f8; --card:#fff; --line:#dde2e8; --text:#1b2330; --muted:#6b7686; --red:#c62828; --green:#1b7f3b; }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin:0; font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--text); background:var(--bg); padding-bottom:calc(110px + env(safe-area-inset-bottom)); }
+  .wrap { max-width:760px; margin:0 auto; padding:12px; }
+  h1 { font-size:1.25rem; margin:0; }
+  h2 { font-size:1.05rem; margin:18px 0 8px; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  .top .btns { display:flex; gap:8px; }
+  button, .btn { font:inherit; min-height:46px; padding:8px 16px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--text); cursor:pointer; }
+  button:active { filter:brightness(.95); }
+  button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; }
+  button.danger { color:var(--red); }
+  button.small { min-height:40px; padding:6px 12px; font-size:.95rem; }
+  button:disabled { opacity:.55; }
+  a.site-link { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; background:#e8f1ff; border:1px solid var(--blue); color:var(--blue); font-weight:600; min-height:46px; padding:8px 16px; border-radius:10px; margin:8px 0 2px; }
+  a.site-link:active { filter:brightness(.95); }
+  .msg a { color:inherit; font-weight:700; }
+  input[type=text], input[type=password], input[type=number], input[type=date], textarea, select { width:100%; font:inherit; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--text); }
+  textarea { min-height:84px; resize:vertical; }
+  label.f { display:block; margin:14px 0 4px; font-weight:600; font-size:.95rem; }
+  .hint { color:var(--muted); font-size:.88rem; margin-top:3px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
+  .tabs { display:flex; gap:6px; margin:10px 0; }
+  .tabs button { flex:1; padding:8px 4px; font-size:.95rem; }
+  .tabs button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
+  .row { display:flex; align-items:center; gap:10px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; cursor:pointer; }
+  .row img, .row .noimg { width:52px; height:52px; border-radius:8px; object-fit:cover; background:#e8ecf1; flex:none; }
+  .row .t { flex:1; min-width:0; }
+  .row .t b { display:block; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .row .s { color:var(--muted); font-size:.88rem; }
+  .badge { display:inline-block; background:#fde7e7; color:var(--red); border-radius:6px; padding:1px 7px; font-size:.78rem; margin-left:6px; }
+  .grp { font-weight:700; margin:18px 2px 4px; color:#334; }
+  .li { display:flex; gap:6px; align-items:flex-start; margin:6px 0; }
+  .li > .in { flex:1; min-width:0; }
+  .li .ctl { display:flex; flex-direction:column; gap:4px; }
+  .li .ctl button { min-height:36px; padding:2px 10px; }
+  .ph { display:flex; gap:10px; align-items:center; margin:8px 0; padding:8px; border:1px solid var(--line); border-radius:12px; background:#fafbfc; }
+  .ph img { width:92px; height:92px; object-fit:contain; background:#fff; border:1px solid var(--line); border-radius:8px; flex:none; }
+  .ph .acts { display:flex; flex-wrap:wrap; gap:6px; }
+  .main-mark { color:var(--green); font-weight:700; font-size:.85rem; }
+  .bar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); padding:10px 12px calc(10px + env(safe-area-inset-bottom)); z-index:6; }
+  .bar .in { max-width:760px; margin:0 auto; }
+  .bar button.primary { width:100%; min-height:54px; font-size:1.1rem; }
+  .msg { margin:0 0 8px; padding:9px 12px; border-radius:10px; font-size:.95rem; }
+  .msg.ok { background:#e5f6ea; color:var(--green); }
+  .msg.err { background:#fde7e7; color:var(--red); }
+  .msg.info { background:#eaf1ff; color:#1d4ed8; }
+  .tgl { display:flex; align-items:center; gap:12px; padding:12px; border:1px solid var(--line); border-radius:12px; background:#fff; margin-top:14px; }
+  .tgl input { width:26px; height:26px; flex:none; }
+  .center { text-align:center; }
+  .login { max-width:420px; margin:12vh auto 0; }
+  .spin { display:inline-block; width:16px; height:16px; border:3px solid #cfd8e6; border-top-color:var(--blue); border-radius:50%; animation:sp 0.8s linear infinite; vertical-align:-3px; margin-right:6px; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  .specgrid label.f { margin-top:10px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+/* ====================================================================
+   Админка ЧПУ-склад. Один файл: правит карточки товаров
+   в репозитории GitHub (robo-sklad/universal-cnc) через GitHub API.
+   Хостится отдельно (GitHub Pages репозитория robo-sklad/sklad-admin),
+   на витрине чпу-склад.рф её нет. Вход — токен GitHub (право Contents
+   только на universal-cnc), хранится только в этом браузере.
+   После сохранения GitHub Actions сам пересобирает сайт.
+   ==================================================================== */
+const OWNER = 'robo-sklad', REPO = 'universal-cnc';
+let BRANCH = 'main', API = 'https://api.github.com';
+// Для проверок на своём компьютере (только localhost): ?api=http://localhost:PORT&branch=имя-ветки
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+  const q = new URLSearchParams(location.search);
+  if (q.get('api')) API = q.get('api');
+  if (q.get('branch')) BRANCH = q.get('branch');
+}
+const USD_RATE = 95; // как на сайте: рубли ÷ 95, округление до целого
+const MAX_SIDE = 1600, JPEG_Q = 0.85;
+const TOKEN_KEY = 'cncAdminToken', CACHE_KEY = 'cncAdminCache';
+
+const SPEC_FIELDS = [['power','Мощность'],['voltage','Напряжение'],['current','Ток'],['frequency','Частота'],['rpm','Обороты (число, об/мин)'],['collet','Цанга'],['cooling','Охлаждение'],['bearings','Подшипники'],['size','Размер'],['weight','Вес'],['warranty','Гарантия']];
+const BRANDS = ['Changsheng (Чаншэн)','Tongsheng','Jingyi','Другие модели (производитель уточняется)'];
+const PRODUCT_CATS = [['lasers','Лазерные граверы и маркеры'],['vfd','Частотные преобразователи'],['kits','Комплекты «шпиндель + частотник»'],['drives','Сервоприводы и шаговые с обратной связью'],['controllers','Контроллеры ЧПУ'],['rotary','Поворотные оси (4-я ось)'],['co2','Запчасти для CO2-лазеров'],['mechanics','Механика и направляющие'],['tools','Фрезы и инструмент'],['consumables','Расходники']];
+const CATALOG_CATS = [['tools','Фрезы и инструмент'],['mechanics','Механика и направляющие'],['electronics','Электроника'],['consumables','Расходники'],['software','ПО и аксессуары']];
+
+const COLLS = {
+  spindles: { dir: 'spindles', label: 'Шпиндели', tab: 'Шпиндели', hay: 'шпиндели шпиндель', titleKey: 'model', newLabel: 'Добавить шпиндель', photos: true, minPrice: 1 },
+  products: { dir: 'products', label: 'Товары', tab: 'Товары', hay: 'товары товар', titleKey: 'title', newLabel: 'Добавить товар', photos: true, minPrice: 1, cats: PRODUCT_CATS },
+  catalog:  { dir: 'catalog',  label: 'Простые позиции', tab: 'Простые', hay: 'простые позиции без страницы', titleKey: 'title', newLabel: 'Добавить позицию', photos: true, minPrice: 0, cats: CATALOG_CATS }
+};
+const COLL_ORDER = ['spindles', 'products', 'catalog'];
+
+/* ---------------- вспомогательное ---------------- */
+const $app = document.getElementById('app');
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const fmtRub = n => (n == null || n === '' || isNaN(n)) ? '—' : Number(n).toLocaleString('ru-RU').replace(/\u00a0|\u202f/g, ' ') + ' ₽';
+const clone = o => JSON.parse(JSON.stringify(o));
+const norm = s => String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е');
+const pad = n => String(n).padStart(2, '0');
+function stamp() { const d = new Date(); return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
+function utf8ToB64(str) { const bytes = new TextEncoder().encode(str); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(bin); }
+function blobToB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); }); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rawUrl = p => `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${String(p).replace(/^\/+/, '')}`;
+const SITE = 'https://чпу-склад.рф';
+function siteUrl(coll, d) {
+  d = d || {};
+  if (d.link) return SITE + '/' + String(d.link).replace(/^\/+/, '');
+  if (coll === 'spindles' && d.slug) return SITE + '/spindles/' + d.slug + '.html';
+  if (coll === 'products' && d.slug) return SITE + '/products/' + d.slug + '.html';
+  if (d.sku) return SITE + '/marketplace.html?q=' + encodeURIComponent(d.sku);
+  return null;
+}
+function siteLinkEl(coll, d, afterSave) {
+  const url = siteUrl(coll, d);
+  if (!url) {
+    return h('div', { class: 'hint', text: afterSave
+      ? 'Ссылка на страницу появится после сборки (нажмите «Обновить» в списке через 1–3 минуты).'
+      : 'Ссылка на страницу появится после первой сборки.' });
+  }
+  const a = h('a', { class: 'site-link', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Открыть на сайте' });
+  let hint = '';
+  if (afterSave) hint = 'Страница на сайте обновится через 1–3 минуты.';
+  else if (d.archived) hint = 'Товар снят с продажи — страницы на сайте может уже не быть.';
+  else if (coll === 'catalog' && !d.link) hint = 'У этой позиции нет отдельной страницы — откроется витрина с этим товаром.';
+  return h('div', {}, a, hint ? h('div', { class: 'hint', text: hint }) : null);
+}
+const BOT_KEYS = ['sku', 'id', 'slug'];
+const stripBot = o => { const c = clone(o); BOT_KEYS.forEach(k => delete c[k]); return JSON.stringify(c); };
+
+/* ---------------- токен ---------------- */
+let token = null, tokenPersisted = true;
+function loadToken() { try { return localStorage.getItem(TOKEN_KEY) || null; } catch (e) { return null; } }
+function saveToken(t) { try { localStorage.setItem(TOKEN_KEY, t); tokenPersisted = localStorage.getItem(TOKEN_KEY) === t; } catch (e) { tokenPersisted = false; } }
+function clearToken() { token = null; try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(CACHE_KEY); } catch (e) {} }
+
+/* ---------------- GitHub API ---------------- */
+async function gh(path, opt) {
+  opt = opt || {};
+  const headers = { 'Authorization': 'Bearer ' + token, 'Accept': opt.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' };
+  if (opt.body) headers['Content-Type'] = 'application/json';
+  let res;
+  try {
+    res = await fetch(API + path, { method: opt.method || 'GET', cache: 'no-store', headers, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  } catch (e) { const er = new Error('Нет связи с GitHub. Проверьте интернет.'); er.network = true; throw er; }
+  if (!res.ok) {
+    let data = null; try { data = await res.json(); } catch (e) {}
+    const er = new Error((data && data.message) || ('Ошибка ' + res.status)); er.status = res.status; er.data = data; throw er;
+  }
+  if (opt.raw) return res.text();
+  return res.status === 204 ? null : res.json();
+}
+const R = `/repos/${OWNER}/${REPO}`;
+function explain(e) {
+  if (e.network) return e.message;
+  if (e.status === 401) return 'Токен не подходит или закончился срок. Выйдите и войдите с новым токеном.';
+  if (e.status === 403 || e.status === 404) return 'Нет прав на запись. При создании токена должны быть выбраны репозиторий universal-cnc и право «Contents: Read and write».';
+  return 'Ошибка GitHub: ' + e.message;
+}
+
+/* ---------------- данные ---------------- */
+const S = { items: { spindles: [], products: [], catalog: [] }, tab: 'spindles', query: '', loaded: false };
+function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (e) { return {}; } }
+function writeCache(c) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch (e) {} }
+function skuNum(it) { const n = parseInt(it.data && it.data.sku, 10); return isNaN(n) ? 1e9 : n; }
+
+async function loadAll(onProgress) {
+  const cache = readCache(), keep = {};
+  const result = { spindles: [], products: [], catalog: [] };
+  const jobs = [];
+  for (const c of COLL_ORDER) {
+    const list = await gh(`${R}/contents/content/${COLLS[c].dir}?ref=${encodeURIComponent(BRANCH)}`);
+    for (const f of list) if (f.type === 'file' && f.name.endsWith('.json')) jobs.push({ c, f });
+  }
+  let done = 0;
+  const queue = jobs.slice();
+  async function worker() {
+    while (queue.length) {
+      const { c, f } = queue.shift();
+      let text = cache[f.sha];
+      if (text == null) text = await gh(`${R}/git/blobs/${f.sha}`, { raw: true });
+      keep[f.sha] = text;
+      let data; try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (data) result[c].push({ coll: c, path: f.path, name: f.name, sha: f.sha, data });
+      onProgress && onProgress(++done, jobs.length);
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+  for (const c of COLL_ORDER) result[c].sort((a, b) => skuNum(a) - skuNum(b) || a.name.localeCompare(b.name));
+  S.items = result; S.loaded = true;
+  writeCache(keep);
+}
+
+const titleOf = it => String(it.data[COLLS[it.coll].titleKey] || it.data.title || it.data.model || it.data.name || '(без названия)');
+function catLabel(it) { const cats = COLLS[it.coll].cats; if (!cats) return ''; const m = cats.find(c => c[0] === it.data.cat); return m ? m[1] : ''; }
+function hayOf(it) {
+  const d = it.data;
+  return norm([COLLS[it.coll].hay, titleOf(it), d.name, d.short, d.desc, d.sku, d.brand, catLabel(it), d.model].join(' '));
+}
+function matches(it, q) {
+  const hay = hayOf(it);
+  return norm(q).split(/\s+/).filter(Boolean).every(t => hay.includes(t) || (t.length >= 5 && hay.includes(t.slice(0, -2))));
+}
+
+/* ---------------- экран входа ---------------- */
+function viewLogin(msg) {
+  const inp = h('input', { type: 'password', placeholder: 'Вставьте токен GitHub', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const err = h('div', { class: 'msg err', style: msg ? '' : 'display:none', text: msg || '' });
+  const btn = h('button', { class: 'primary', style: 'width:100%;margin-top:12px' }, 'Войти');
+  async function go() {
+    const t = inp.value.trim();
+    if (!t) { err.style.display = ''; err.textContent = 'Вставьте токен.'; return; }
+    btn.disabled = true; btn.textContent = 'Проверяю…'; err.style.display = 'none';
+    token = t;
+    try {
+      await gh(R);
+      saveToken(t);
+      await openList();
+    } catch (e) {
+      token = null; btn.disabled = false; btn.textContent = 'Войти';
+      err.style.display = '';
+      err.textContent = e.status === 401 ? 'Токен не подходит. Проверьте, что скопировали его целиком.' :
+        e.status === 404 ? 'Токен не видит репозиторий universal-cnc. При создании токена выберите именно этот репозиторий.' : explain(e);
+    }
+  }
+  btn.addEventListener('click', go);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  $app.replaceChildren(h('div', { class: 'wrap login' },
+    h('h1', { class: 'center', text: 'Админка ЧПУ-склад' }),
+    h('div', { class: 'card', style: 'margin-top:18px' },
+      h('label', { class: 'f', style: 'margin-top:0', text: 'Токен GitHub' }), inp, err, btn,
+      h('div', { class: 'hint', text: 'Токен нужен один раз, он хранится только в этом браузере.' }))));
+}
+
+/* ---------------- список ---------------- */
+async function openList() {
+  $app.replaceChildren(h('div', { class: 'wrap center', style: 'margin-top:20vh' }, h('div', { id: 'prog' }, h('span', { class: 'spin' }), 'Загружаю карточки…')));
+  try {
+    await loadAll((d, n) => { const p = document.getElementById('prog'); if (p) p.lastChild.textContent = `Загружаю карточки… ${d} из ${n}`; });
+  } catch (e) {
+    if (e.status === 401) { clearToken(); viewLogin(explain(e)); return; }
+    $app.replaceChildren(h('div', { class: 'wrap' }, h('div', { class: 'msg err', text: explain(e) }), h('button', { onclick: openList }, 'Повторить'), ' ', h('button', { class: 'danger', onclick: logout }, 'Выйти')));
+    return;
+  }
+  viewList();
+}
+function logout() { if (confirm('Выйти? Токен будет удалён из этого браузера.')) { clearToken(); viewLogin(); } }
+
+function viewList() {
+  const q = S.query.trim();
+  const search = h('input', { type: 'text', placeholder: 'Поиск: название, артикул, «шпиндели»…', value: S.query, autocomplete: 'off', enterkeyhint: 'search' });
+  const body = h('div');
+  function renderRows() {
+    body.replaceChildren();
+    const qq = S.query.trim();
+    if (qq) {
+      let total = 0;
+      for (const c of COLL_ORDER) {
+        const found = S.items[c].filter(it => matches(it, qq));
+        if (!found.length) continue;
+        total += found.length;
+        body.append(h('div', { class: 'grp', text: `${COLLS[c].label} — ${found.length}` }), ...found.map(row));
+      }
+      if (!total) body.append(h('div', { class: 'card center', text: 'Ничего не найдено' }));
+    } else {
+      const c = S.tab;
+      body.append(h('button', { class: 'primary', style: 'width:100%', onclick: () => openEditor(null, c) }, '＋ ' + COLLS[c].newLabel));
+      body.append(...S.items[c].map(row));
+    }
+  }
+  function row(it) {
+    const d = it.data, photo = (d.photos && d.photos[0]) || d.img || '';
+    return h('div', { class: 'row', onclick: () => openEditor(it) },
+      photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
+      h('div', { class: 't' }, h('b', {}, titleOf(it), d.archived ? h('span', { class: 'badge', text: 'снято' }) : null),
+        h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${fmtRub(d.price)}` })));
+  }
+  search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
+  const tabs = h('div', { class: 'tabs', style: q ? 'display:none' : '' }, COLL_ORDER.map(c =>
+    h('button', { class: S.tab === c ? 'on' : '', onclick: () => { S.tab = c; viewList(); } }, `${COLLS[c].tab} (${S.items[c].length})`)));
+  renderRows();
+  $app.replaceChildren(
+    h('div', { class: 'top' }, h('h1', { text: 'Товары сайта' }), h('div', { class: 'btns' },
+      h('button', { class: 'small', onclick: openList }, 'Обновить'), h('button', { class: 'small', onclick: logout }, 'Выйти'))),
+    h('div', { class: 'wrap' }, search, tabs, body));
+}
+
+/* ---------------- редактор ---------------- */
+let dirty = false;
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+const markDirty = () => { dirty = true; const b = document.getElementById('dirtyMark'); if (b) b.textContent = 'Есть несохранённые правки'; };
+
+function listOfStrings(values, o) {
+  const wrap = h('div'), rows = [];
+  function add(v) {
+    const input = o.area ? h('textarea', { placeholder: o.ph || '' }) : h('input', { type: 'text', placeholder: o.ph || '' });
+    input.value = v || '';
+    const row = h('div', { class: 'li' }, h('div', { class: 'in' }, input),
+      h('div', { class: 'ctl' },
+        h('button', { class: 'small', title: 'Выше', onclick: () => { const p = row.previousElementSibling; if (p) { row.parentNode.insertBefore(row, p); markDirty(); } } }, '↑'),
+        h('button', { class: 'small', title: 'Ниже', onclick: () => { const n = row.nextElementSibling; if (n) { row.parentNode.insertBefore(n, row); markDirty(); } } }, '↓'),
+        h('button', { class: 'small danger', title: 'Удалить', onclick: () => { row.remove(); markDirty(); } }, '✕')));
+    row._input = input; wrap.append(row);
+  }
+  (values || []).forEach(add);
+  const addBtn = h('button', { class: 'small', onclick: () => { add(''); markDirty(); wrap.lastChild._input.focus(); } }, '＋ ' + (o.add || 'Добавить'));
+  return { el: h('div', {}, wrap, addBtn), read: () => [...wrap.children].map(r => r._input.value.trim()).filter(Boolean) };
+}
+function pairsEditor(values) {
+  const wrap = h('div');
+  function add(p) {
+    const n = h('input', { type: 'text', placeholder: 'Название, например «Вес»' }), v = h('input', { type: 'text', placeholder: 'Значение, например «6 кг»', style: 'margin-top:6px' });
+    n.value = (p && p.name) || ''; v.value = (p && p.value) || '';
+    const row = h('div', { class: 'li' }, h('div', { class: 'in' }, n, v),
+      h('div', { class: 'ctl' },
+        h('button', { class: 'small', onclick: () => { const x = row.previousElementSibling; if (x) { row.parentNode.insertBefore(row, x); markDirty(); } } }, '↑'),
+        h('button', { class: 'small', onclick: () => { const x = row.nextElementSibling; if (x) { row.parentNode.insertBefore(x, row); markDirty(); } } }, '↓'),
+        h('button', { class: 'small danger', onclick: () => { row.remove(); markDirty(); } }, '✕')));
+    row._n = n; row._v = v; wrap.append(row);
+  }
+  (values || []).forEach(add);
+  return { el: h('div', {}, wrap, h('button', { class: 'small', onclick: () => { add(); markDirty(); wrap.lastChild._n.focus(); } }, '＋ Добавить характеристику')),
+    read: () => [...wrap.children].map(r => ({ name: r._n.value.trim(), value: r._v.value.trim() })).filter(p => p.name && p.value) };
+}
+function notesEditor(values) {
+  const wrap = h('div');
+  function add(p) {
+    const d = h('input', { type: 'date' }), t = h('textarea', { placeholder: 'Текст сведения', style: 'margin-top:6px' });
+    d.value = (p && p.date) || new Date().toISOString().slice(0, 10); t.value = (p && p.text) || '';
+    const row = h('div', { class: 'li' }, h('div', { class: 'in' }, d, t),
+      h('div', { class: 'ctl' }, h('button', { class: 'small danger', onclick: () => { row.remove(); markDirty(); } }, '✕')));
+    row._d = d; row._t = t; wrap.append(row);
+  }
+  (values || []).forEach(add);
+  return { el: h('div', {}, wrap, h('button', { class: 'small', onclick: () => { add(); markDirty(); } }, '＋ Добавить сведение')),
+    read: () => [...wrap.children].map(r => ({ date: r._d.value, text: r._t.value.trim() })).filter(n => n.text) };
+}
+
+/* Фото */
+async function resizeImage(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) {
+    bmp = await new Promise((res, rej) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => { res(im); }; im.onerror = () => rej(new Error('Не удалось открыть фото')); im.src = url; });
+  }
+  const w = bmp.width || bmp.naturalWidth, hgt = bmp.height || bmp.naturalHeight, k = Math.min(1, MAX_SIDE / Math.max(w, hgt));
+  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(hgt * k));
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch); ctx.drawImage(bmp, 0, 0, cw, ch);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', JPEG_Q));
+  if (!blob) throw new Error('Не удалось уменьшить фото');
+  return blob;
+}
+function photosEditor(paths, slugBase) {
+  // элемент: { path: '/images/..', url, blob? } — blob есть у ещё не загруженных фото
+  let list = (paths || []).map(p => ({ path: p, url: /^https?:/.test(p) ? p : rawUrl(p) }));
+  const box = h('div'), status = h('div', { class: 'hint' });
+  const fileAdd = h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none' });
+  const fileCam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: 'display:none' });
+  const fileRep = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  let replaceIdx = -1, counter = 0;
+  async function toEntry(file) {
+    const blob = await resizeImage(file);
+    const name = `${slugBase || 'foto'}-${stamp()}-${++counter}.jpg`;
+    return { path: '/images/' + name, url: URL.createObjectURL(blob), blob };
+  }
+  async function addFiles(files) {
+    if (!files.length) return;
+    status.textContent = 'Уменьшаю фото…';
+    try { for (const f of files) list.push(await toEntry(f)); status.textContent = ''; markDirty(); render(); }
+    catch (e) { status.textContent = ''; alert(e.message); }
+  }
+  fileAdd.addEventListener('change', () => { addFiles([...fileAdd.files]); fileAdd.value = ''; });
+  fileCam.addEventListener('change', () => { addFiles([...fileCam.files]); fileCam.value = ''; });
+  fileRep.addEventListener('change', async () => {
+    const f = fileRep.files[0]; fileRep.value = '';
+    if (!f || replaceIdx < 0) return;
+    status.textContent = 'Уменьшаю фото…';
+    try { list[replaceIdx] = await toEntry(f); status.textContent = ''; markDirty(); render(); }
+    catch (e) { status.textContent = ''; alert(e.message); }
+  });
+  function move(i, d) { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; markDirty(); render(); }
+  function render() {
+    box.replaceChildren(...list.map((p, i) => h('div', { class: 'ph' },
+      h('img', { src: p.url, alt: '' }),
+      h('div', {}, i === 0 ? h('div', { class: 'main-mark', text: '★ Главное фото' }) : h('div', { class: 'hint', text: `Фото ${i + 1}` }),
+        h('div', { class: 'acts' },
+          h('button', { class: 'small', onclick: () => move(i, -1) }, '↑'),
+          h('button', { class: 'small', onclick: () => move(i, 1) }, '↓'),
+          i > 0 ? h('button', { class: 'small', onclick: () => { list.unshift(list.splice(i, 1)[0]); markDirty(); render(); } }, 'Сделать главным') : null,
+          h('button', { class: 'small', onclick: () => { replaceIdx = i; fileRep.click(); } }, 'Заменить'),
+          h('button', { class: 'small danger', onclick: () => { if (confirm('Убрать это фото из карточки?')) { list.splice(i, 1); markDirty(); render(); } } }, 'Убрать')))))
+      , list.length ? null : h('div', { class: 'hint', text: 'Фото пока нет.' }));
+  }
+  render();
+  return {
+    el: h('div', {}, box, h('div', { class: 'acts', style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:6px' },
+      h('button', { onclick: () => fileAdd.click() }, '＋ Добавить фото'), h('button', { onclick: () => fileCam.click() }, '📷 Снять'), fileAdd, fileCam, fileRep), status),
+    read: () => list.slice(), setSaved: () => { list = list.map(p => ({ path: p.path, url: rawUrl(p.path) })); render(); }
+  };
+}
+
+function field(label, el, hint) { return h('div', {}, h('label', { class: 'f', text: label }), el, hint ? h('div', { class: 'hint', text: hint }) : null); }
+function selectEl(opts, value, withBlank) {
+  const s = h('select', {}, withBlank ? h('option', { value: '' }, '— выберите —') : null, ...opts.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v }, l); }));
+  s.value = value || ''; if (s.value !== (value || '')) { s.append(h('option', { value: value }, value)); s.value = value; }
+  return s;
+}
+
+function openEditor(item, coll) {
+  coll = coll || item.coll;
+  const C = COLLS[coll];
+  const d = item ? clone(item.data) : { };
+  dirty = false;
+  const R_ = {}; // читатели полей
+  const parts = [];
+
+  const toggle = h('input', { type: 'checkbox' }); toggle.checked = !!d.archived;
+  toggle.addEventListener('change', markDirty);
+  parts.push(h('label', { class: 'tgl' }, toggle, h('div', {}, h('b', { text: 'Снять с продажи' }), h('div', { class: 'hint', text: 'Страница пропадёт с сайта; артикул останется занятым. Снимите галочку — товар вернётся.' }))));
+
+  const price = h('input', { type: 'number', inputmode: 'numeric', min: String(C.minPrice), step: '1', value: d.price != null ? String(d.price) : '' });
+  const usd = h('div', { class: 'hint' });
+  const updUsd = () => { usd.textContent = coll === 'spindles' && Number(price.value) > 0 ? `Цена в долларах на сайте: ≈ ${Math.round(Number(price.value) / USD_RATE)} $ (считается сама)` : ''; };
+  price.addEventListener('input', () => { updUsd(); markDirty(); }); updUsd();
+  parts.push(field('Цена, ₽', price), usd);
+
+  const title = h('input', { type: 'text', value: d[C.titleKey] || '' });
+  title.addEventListener('input', markDirty);
+  parts.push(field(coll === 'spindles' ? 'Название модели (заголовок карточки)' : 'Название (заголовок карточки)', title,
+    item ? null : 'Из названия строится адрес страницы нового товара.'));
+
+  if (coll === 'spindles') { const b = selectEl(BRANDS, d.brand || BRANDS[0]); b.addEventListener('change', markDirty); R_.brand = b; parts.push(field('Производитель (группа в списке шпинделей)', b)); }
+  if (C.cats) { const s = selectEl(C.cats, d.cat, true); s.addEventListener('change', markDirty); R_.cat = s; parts.push(field('Раздел', s)); }
+
+  const slugBase = d.slug || (item && item.data.slug) || '';
+  const photos = photosEditor(d.photos || (d.img ? [d.img] : []), slugBase);
+  parts.push(h('h2', { text: 'Фото' }), h('div', { class: 'hint', text: coll === 'catalog' ? 'Используется первое фото.' : 'Первое фото — главное, оно показывается в списке товаров. Фото уменьшается само.' }), photos.el);
+
+  const shortKey = coll === 'catalog' ? 'desc' : 'short';
+  const shortEl = h('textarea', {}); shortEl.value = d[shortKey] || ''; shortEl.addEventListener('input', markDirty);
+  parts.push(field(coll === 'catalog' ? 'Короткое описание' : 'Короткое описание (в списке товаров и в поиске)', shortEl));
+
+  if (coll === 'spindles') {
+    const nm = h('input', { type: 'text', value: d.name || '' }); nm.addEventListener('input', markDirty); R_.name = nm;
+    parts.push(field('Полное название (для подписей)', nm));
+  }
+  if (coll !== 'catalog') {
+    R_.description = listOfStrings(d.description, { area: true, add: 'Добавить абзац', ph: 'Абзац описания' });
+    parts.push(h('h2', { text: 'Описание (каждый абзац отдельно)' }), R_.description.el);
+  }
+  if (coll === 'spindles') {
+    const grid = h('div', { class: 'specgrid' }); R_.specs = {};
+    for (const [k, l] of SPEC_FIELDS) { const i = h('input', { type: 'text', value: (d.specs && d.specs[k]) || '' }); i.addEventListener('input', markDirty); R_.specs[k] = i; grid.append(field(l, i)); }
+    parts.push(h('h2', { text: 'Характеристики' }), h('div', { class: 'hint', text: 'Пустое поле на сайте показывается как «уточняется».' }), grid);
+    R_.applications = listOfStrings(d.applications, { add: 'Добавить', ph: 'Например: станки по дереву' });
+    parts.push(h('h2', { text: 'Применение' }), R_.applications.el);
+    R_.notes = notesEditor(d.notes);
+    parts.push(h('h2', { text: 'Дополнительные сведения (с датой)' }), R_.notes.el);
+    R_.clarify = listOfStrings(d.clarify, { add: 'Добавить', ph: 'Что ещё нужно уточнить' });
+    parts.push(h('h2', { text: 'Что ещё уточняется' }), R_.clarify.el);
+  }
+  if (coll === 'products') {
+    R_.specs = pairsEditor((d.specs || []).map(p => Array.isArray(p) ? { name: p[0], value: p[1] } : p));
+    parts.push(h('h2', { text: 'Характеристики' }), R_.specs.el);
+  }
+  if (coll === 'catalog') {
+    const lk = h('input', { type: 'text', value: d.link || '' }); lk.addEventListener('input', markDirty); R_.link = lk;
+    parts.push(field('Ссылка на страницу (если есть, например program/CNCV4.html)', lk));
+  }
+
+  const msg = h('div', { class: 'msg', style: 'display:none' });
+  const saveBtn = h('button', { class: 'primary' }, item ? 'Сохранить' : 'Добавить и сохранить');
+  const dirtyMark = h('div', { id: 'dirtyMark', class: 'hint center', style: 'margin-bottom:4px' });
+
+  function showMsg(kind, text, extra) {
+    msg.className = 'msg ' + kind;
+    msg.replaceChildren(text ? document.createTextNode(text) : '');
+    if (extra) msg.append(document.createElement('br'), extra);
+    msg.style.display = '';
+  }
+
+  function collect(base) {
+    const o = base;
+    const t = title.value.trim();
+    if (!t) throw new Error('Укажите название.');
+    const p = Number(String(price.value).replace(',', '.'));
+    if (!isFinite(p) || p < C.minPrice || (C.minPrice > 0 && p <= 0)) throw new Error(C.minPrice > 0 ? 'Укажите цену больше нуля.' : 'Укажите цену (0 или больше).');
+    if (C.cats && !R_.cat.value) throw new Error('Выберите раздел.');
+    o[C.titleKey] = t; o.price = Math.round(p);
+    if (toggle.checked) o.archived = true; else if ('archived' in o) o.archived = false;
+    if (R_.brand) o.brand = R_.brand.value;
+    if (R_.cat) o.cat = R_.cat.value;
+    o[shortKey] = shortEl.value.trim();
+    if (R_.name) o.name = R_.name.value.trim();
+    if (R_.description) o.description = R_.description.read();
+    if (coll === 'spindles') {
+      o.specs = o.specs || {};
+      for (const [k] of SPEC_FIELDS) { const v = R_.specs[k].value.trim(); if (v || k in o.specs) o.specs[k] = v; }
+      o.applications = R_.applications.read(); o.notes = R_.notes.read(); o.clarify = R_.clarify.read();
+    }
+    if (coll === 'products') o.specs = R_.specs.read();
+    if (coll === 'catalog') { const l = R_.link.value.trim(); if (l) o.link = l; else delete o.link; }
+    return o;
+  }
+
+  async function doSave() {
+    msg.style.display = 'none';
+    // проверка полей до обращения к GitHub
+    try { collect(clone(d)); } catch (e) { showMsg('err', e.message); return; }
+    const wasNew = !item;
+    saveBtn.disabled = true; saveBtn.replaceChildren(h('span', { class: 'spin' }), 'Сохраняю…');
+    try {
+      const ph = photos.read();
+      // 1) загрузить новые фото как blob'ы
+      const blobs = [];
+      for (const p of ph) if (p.blob) { const b = await gh(`${R}/git/blobs`, { method: 'POST', body: { content: await blobToB64(p.blob), encoding: 'base64' } }); blobs.push({ path: 'images/' + p.path.split('/').pop(), sha: b.sha }); }
+      let attempt = 0, jsonSha, finalObj, path;
+      for (;;) {
+        attempt++;
+        // 2) свежая версия карточки
+        let base;
+        if (wasNew) { path = path || `content/${C.dir}/new-${stamp()}.json`; base = {}; }
+        else {
+          path = item.path;
+          const cur = await gh(`${R}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(BRANCH)}`);
+          if (cur.sha !== item.sha) {
+            const remoteText = await gh(`${R}/git/blobs/${cur.sha}`, { raw: true });
+            const remote = JSON.parse(remoteText);
+            if (stripBot(remote) !== stripBot(item.data) && attempt === 1) {
+              if (!confirm('Эта карточка изменилась после того, как вы её открыли (кто-то правил её в другом месте).\n\nOK — сохранить мои правки поверх.\nОтмена — ничего не сохранять (потом нажмите «Обновить» в списке).')) throw Object.assign(new Error('Сохранение отменено: карточка изменилась. Вернитесь к списку, нажмите «Обновить» и откройте её заново.'), { soft: true });
+            }
+            base = remote;
+          } else base = clone(item.data);
+        }
+        finalObj = collect(base);
+        finalObj.photos = ph.map(p => p.path);
+        if ('img' in finalObj) delete finalObj.img;
+        const text = JSON.stringify(finalObj, null, 2) + '\n';
+        const jb = await gh(`${R}/git/blobs`, { method: 'POST', body: { content: utf8ToB64(text), encoding: 'base64' } });
+        jsonSha = jb.sha;
+        // 3) один коммит: карточка + фото
+        const ref = await gh(`${R}/git/ref/heads/${encodeURIComponent(BRANCH)}`);
+        const headSha = ref.object.sha;
+        const head = await gh(`${R}/git/commits/${headSha}`);
+        const tree = await gh(`${R}/git/trees`, { method: 'POST', body: { base_tree: head.tree.sha, tree: [
+          { path, mode: '100644', type: 'blob', sha: jsonSha }, ...blobs.map(b => ({ path: b.path, mode: '100644', type: 'blob', sha: b.sha })) ] } });
+        const commit = await gh(`${R}/git/commits`, { method: 'POST', body: { message: `Админка: ${wasNew ? 'новая карточка' : 'правка карточки'} «${String(finalObj[C.titleKey]).slice(0, 80)}»`, tree: tree.sha, parents: [headSha] } });
+        try {
+          await gh(`${R}/git/refs/heads/${encodeURIComponent(BRANCH)}`, { method: 'PATCH', body: { sha: commit.sha, force: false } });
+          break;
+        } catch (e) {
+          if (e.status === 422 && attempt < 4) { await sleep(700 * attempt); continue; } // main сдвинулся (сборка сайта) — пробуем на свежем main
+          throw e;
+        }
+      }
+      // 4) обновить локальные данные
+      if (wasNew) { item = { coll, path, name: path.split('/').pop(), sha: jsonSha, data: finalObj }; S.items[coll].push(item); }
+      else { item.sha = jsonSha; item.data = finalObj; }
+      const c = readCache(); try { c[jsonSha] = JSON.stringify(finalObj, null, 2) + '\n'; writeCache(c); } catch (e) {}
+      Object.assign(d, finalObj);
+      photos.setSaved();
+      dirty = false; dirtyMark.textContent = '';
+      showMsg('ok', wasNew ? 'Сохранено, на сайте через 1–3 минуты. Артикул и адрес страницы появятся после сборки (нажмите «Обновить» в списке).' : 'Сохранено, на сайте через 1–3 минуты.', siteLinkEl(coll, d, true));
+      msg.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      showMsg(e.soft ? 'info' : 'err', e.soft ? e.message : explain(e));
+      if (e.status === 401) { clearToken(); }
+    } finally {
+      saveBtn.disabled = false; saveBtn.textContent = item ? 'Сохранить' : 'Добавить и сохранить';
+    }
+  }
+  saveBtn.addEventListener('click', doSave);
+
+  const back = () => { if (dirty && !confirm('Есть несохранённые правки. Выйти без сохранения?')) return; dirty = false; viewList(); };
+  $app.replaceChildren(
+    h('div', { class: 'top' }, h('button', { class: 'small', onclick: back }, '← К списку'), h('h1', { text: item ? 'Карточка' : C.newLabel })),
+    h('div', { class: 'wrap' },
+      item ? h('div', { class: 'hint', text: `Артикул ${d.sku || 'присвоится при сборке'}${d.slug && coll !== 'catalog' ? ' · страница: /' + coll + '/' + d.slug + '.html' : ''}` }) : null,
+      item ? siteLinkEl(coll, d, false) : null,
+      h('div', { class: 'card' }, ...parts)),
+    h('div', { class: 'bar' }, h('div', { class: 'in' }, msg, dirtyMark, saveBtn)));
+  window.scrollTo(0, 0);
+}
+
+/* ---------------- запуск ---------------- */
+(async function start() {
+  token = loadToken();
+  if (!token) { viewLogin(); return; }
+  await openList();
+})();
+</script>
+</body>
+</html>
