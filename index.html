@@ -90,7 +90,7 @@ const TOKEN_KEY = 'cncAdminToken', CACHE_KEY = 'cncAdminCache';
 
 const SPEC_FIELDS = [['power','Мощность'],['voltage','Напряжение'],['current','Ток'],['frequency','Частота'],['rpm','Обороты (число, об/мин)'],['collet','Цанга'],['cooling','Охлаждение'],['bearings','Подшипники'],['size','Размер'],['weight','Вес'],['warranty','Гарантия']];
 const BRANDS = ['Changsheng (Чаншэн)','Tongsheng','Jingyi','Другие модели (производитель уточняется)'];
-const PRODUCT_CATS = [['lasers','Лазерные граверы и маркеры'],['vfd','Частотные преобразователи'],['kits','Комплекты «шпиндель + частотник»'],['drives','Сервоприводы и шаговые с обратной связью'],['controllers','Контроллеры ЧПУ'],['rotary','Поворотные оси (4-я ось)'],['co2','Запчасти для CO2-лазеров'],['mechanics','Механика и направляющие'],['tools','Фрезы и инструмент'],['consumables','Расходники']];
+const PRODUCT_CATS = [['lasers','Лазерные граверы и маркеры'],['vfd','Частотные преобразователи'],['kits','Комплекты «шпиндель + частотник»'],['drives','Сервоприводы и шаговые с обратной связью'],['controllers','Контроллеры ЧПУ'],['rotary','Поворотные оси (4-я ось)'],['co2','Запчасти для CO2-лазеров'],['mechanics','Механика и направляющие'],['tools','Фрезы и инструмент'],['consumables','Расходники'],['robots','Роботы-манипуляторы и коллаборативные роботы']];
 const CATALOG_CATS = [['tools','Фрезы и инструмент'],['mechanics','Механика и направляющие'],['electronics','Электроника'],['consumables','Расходники'],['software','ПО и аксессуары']];
 
 const COLLS = {
@@ -296,7 +296,7 @@ function viewList() {
     return h('div', { class: 'row', onclick: () => openEditor(it) },
       photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
       h('div', { class: 't' }, h('b', {}, titleOf(it), d.archived ? h('span', { class: 'badge', text: 'снято' }) : null),
-        h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${fmtRub(d.price)}` })));
+        h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}` })));
   }
   search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
   const tabs = h('div', { class: 'tabs', style: q ? 'display:none' : '' }, COLL_ORDER.map(c =>
@@ -447,6 +447,13 @@ function openEditor(item, coll) {
   const updUsd = () => { usd.textContent = coll === 'spindles' && Number(price.value) > 0 ? `Цена в долларах на сайте: ≈ ${Math.round(Number(price.value) / USD_RATE)} $ (считается сама)` : ''; };
   price.addEventListener('input', () => { updUsd(); markDirty(); }); updUsd();
   parts.push(field('Цена, ₽', price), usd);
+  if (coll === 'products') {
+    // «Цена по запросу»: вместо цены и оплаты на карточке кнопка «Запросить КП» (роботы и другие позиции без публичной цены)
+    const onReq = h('input', { type: 'checkbox' }); onReq.checked = !!d.priceOnRequest; R_.onReq = onReq;
+    const syncReq = () => { price.disabled = onReq.checked; };
+    onReq.addEventListener('change', () => { syncReq(); markDirty(); }); syncReq();
+    parts.push(h('label', { class: 'tgl' }, onReq, h('div', {}, h('b', { text: 'Цена по запросу' }), h('div', { class: 'hint', text: 'На карточке «Цена по запросу» и кнопка «Запросить КП» вместо оплаты. Цену вводить не нужно. Не подходит для товара с вариантами.' }))));
+  }
 
   const title = h('input', { type: 'text', value: d[C.titleKey] || '' });
   title.addEventListener('input', markDirty);
@@ -507,10 +514,13 @@ function openEditor(item, coll) {
     const o = base;
     const t = title.value.trim();
     if (!t) throw new Error('Укажите название.');
+    const reqOn = !!(R_.onReq && R_.onReq.checked);
     const p = Number(String(price.value).replace(',', '.'));
-    if (!isFinite(p) || p < C.minPrice || (C.minPrice > 0 && p <= 0)) throw new Error(C.minPrice > 0 ? 'Укажите цену больше нуля.' : 'Укажите цену (0 или больше).');
+    if (!reqOn && (!isFinite(p) || p < C.minPrice || (C.minPrice > 0 && p <= 0))) throw new Error(C.minPrice > 0 ? 'Укажите цену больше нуля (или отметьте «Цена по запросу»).' : 'Укажите цену (0 или больше).');
+    if (reqOn && Array.isArray(o.variants) && o.variants.length) throw new Error('У товара с вариантами нельзя ставить «Цена по запросу».');
     if (C.cats && !R_.cat.value) throw new Error('Выберите раздел.');
-    o[C.titleKey] = t; o.price = Math.round(p);
+    o[C.titleKey] = t;
+    if (reqOn) { o.priceOnRequest = true; delete o.price; } else { o.price = Math.round(p); if ('priceOnRequest' in o) delete o.priceOnRequest; }
     if (toggle.checked) o.archived = true; else if ('archived' in o) o.archived = false;
     if (R_.brand) o.brand = R_.brand.value;
     if (R_.cat) o.cat = R_.cat.value;
