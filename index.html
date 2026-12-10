@@ -304,8 +304,11 @@ function viewList() {
     const d = it.data, photo = (d.photos && d.photos[0]) || d.img || '';
     return h('div', { class: 'row', onclick: () => openEditor(it) },
       photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
-      h('div', { class: 't' }, h('b', {}, titleOf(it), d.archived ? h('span', { class: 'badge', text: 'снято' }) : null, d.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
-        h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}` }),
+      h('div', { class: 't' }, h('b', {}, titleOf(it)),
+        h('div', { class: 's' },
+          `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}`,
+          d.archived ? h('span', { class: 'badge', text: 'снято' }) : null,
+          d.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
         cargoLine(d) ? h('div', { class: 's', text: cargoLine(d) }) : null));
   }
   search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
