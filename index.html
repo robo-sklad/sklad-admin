@@ -63,6 +63,8 @@
   .spin { display:inline-block; width:16px; height:16px; border:3px solid #cfd8e6; border-top-color:var(--blue); border-radius:50%; animation:sp 0.8s linear infinite; vertical-align:-3px; margin-right:6px; }
   @keyframes sp { to { transform:rotate(360deg); } }
   .specgrid label.f { margin-top:10px; }
+  .dimrow { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .dimrow label.f { margin-top:6px; font-size:.85rem; }
 </style>
 </head>
 <body>
@@ -217,6 +219,12 @@ async function loadAll(onProgress) {
 
 const titleOf = it => String(it.data[COLLS[it.coll].titleKey] || it.data.title || it.data.model || it.data.name || '(без названия)');
 function catLabel(it) { const cats = COLLS[it.coll].cats; if (!cats) return ''; const m = cats.find(c => c[0] === it.data.cat); return m ? m[1] : ''; }
+function cargoLine(d) {
+  const dims = [d.packageLength, d.packageWidth, d.packageHeight], parts = [];
+  if (d.packageWeight) parts.push(`${d.packageWeight} кг`);
+  if (dims.every(v => v)) parts.push(`${dims.join('×')} см`);
+  return parts.length ? 'груз: ' + parts.join(' · ') : '';
+}
 function hayOf(it) {
   const d = it.data;
   return norm([COLLS[it.coll].hay, titleOf(it), d.name, d.short, d.desc, d.sku, d.brand, catLabel(it), d.model].join(' '));
@@ -297,7 +305,8 @@ function viewList() {
     return h('div', { class: 'row', onclick: () => openEditor(it) },
       photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
       h('div', { class: 't' }, h('b', {}, titleOf(it), d.archived ? h('span', { class: 'badge', text: 'снято' }) : null, d.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
-        h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}` })));
+        h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}` }),
+        cargoLine(d) ? h('div', { class: 's', text: cargoLine(d) }) : null));
   }
   search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
   const tabs = h('div', { class: 'tabs', style: q ? 'display:none' : '' }, COLL_ORDER.map(c =>
@@ -510,9 +519,34 @@ function openEditor(item, coll) {
     if (ok) supplierOpen.href = u;
   }
   supplier.addEventListener('input', () => { updSupplier(); markDirty(); }); updSupplier();
-  parts.push(h('h2', { text: 'Закупка (служебное, покупателю не видно)' }),
+
+  // Параметры груза в упакованном виде: нужны владельцу для расчёта себестоимости
+  // (фактический и объёмный вес). На сайт не попадают так же, как supplierUrl.
+  const num = v => { const s = String(v).trim().replace(',', '.'); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
+  const pkgW = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 4,5', value: d.packageWeight != null ? String(d.packageWeight) : '' });
+  const pkgDims = [['packageLength', 'Длина, см'], ['packageWidth', 'Ширина, см'], ['packageHeight', 'Высота, см']].map(([key, label]) => {
+    const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: d[key] != null ? String(d[key]) : '' });
+    return { key, label, el };
+  });
+  const cargoHint = h('div', { class: 'hint' });
+  function updCargo() {
+    const w = num(pkgW.value), dims = pkgDims.map(x => num(x.el.value));
+    if (w > 0 && dims.every(v => v > 0)) {
+      cargoHint.textContent = `Объёмный вес: ${(dims[0] * dims[1] * dims[2] / 6000).toFixed(1)} кг (Д × Ш × В ÷ 6000). Перевозчик считает по большему из фактического и объёмного.`;
+    } else {
+      cargoHint.textContent = 'Заполните вес и все три размера — покажу объёмный вес для расчёта доставки.';
+    }
+  }
+  [pkgW, ...pkgDims.map(x => x.el)].forEach(el => el.addEventListener('input', () => { updCargo(); markDirty(); }));
+  updCargo();
+  parts.push(
+    h('h2', { text: 'Закупка и груз (служебное, покупателю не видно)' }),
     field('Ссылка на закупку у поставщика', supplier, 'Карточка товара на Taobao, 1688 или AliExpress, по которой вы его закупаете. Хранится в карточке, но на сайте и в карточке покупателя не показывается.'),
-    supplierOpen);
+    supplierOpen,
+    field('Вес посылки (брутто), кг', pkgW, 'Вес в упакованном виде — как указал поставщик или как замерили при консолидации. Не путать с весом самого изделия.'),
+    h('label', { class: 'f', text: 'Габариты посылки, см (Д × Ш × В)' }),
+    h('div', { class: 'dimrow' }, ...pkgDims.map(x => h('div', {}, h('label', { class: 'f', text: x.label }), x.el))),
+    cargoHint);
 
   const msg = h('div', { class: 'msg', style: 'display:none' });
   const saveBtn = h('button', { class: 'primary' }, item ? 'Сохранить' : 'Добавить и сохранить');
@@ -552,6 +586,12 @@ function openEditor(item, coll) {
     const su = supplier.value.trim();
     if (su && !/^https?:\/\/\S+$/i.test(su)) throw new Error('Ссылка на закупку у поставщика должна начинаться с http:// или https://. Оставьте поле пустым, если ссылки нет.');
     if (su) o.supplierUrl = su; else delete o.supplierUrl;
+    const gw = num(pkgW.value), gd = pkgDims.map(x => num(x.el.value));
+    if (gw !== null && (!Number.isFinite(gw) || gw <= 0)) throw new Error('Вес посылки должен быть числом больше нуля (или оставьте поле пустым).');
+    if (gd.some(v => Number.isNaN(v) || (v !== null && v <= 0))) throw new Error('Габариты посылки — три числа в сантиметрах (или оставьте все три поля пустыми).');
+    if (gd.some(v => v !== null) && gd.some(v => v === null)) throw new Error('Заполните все три размера посылки: длина, ширина и высота.');
+    if (gw !== null) o.packageWeight = gw; else delete o.packageWeight;
+    pkgDims.forEach((x, i) => { if (gd[i] !== null) o[x.key] = gd[i]; else delete o[x.key]; });
     return o;
   }
 
