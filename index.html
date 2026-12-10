@@ -39,6 +39,7 @@
   .row .t b { display:block; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .row .s { color:var(--muted); font-size:.88rem; }
   .badge { display:inline-block; background:#fde7e7; color:var(--red); border-radius:6px; padding:1px 7px; font-size:.78rem; margin-left:6px; }
+  .badge.buy { background:#e8f1ff; color:#1d4ed8; }
   .grp { font-weight:700; margin:18px 2px 4px; color:#334; }
   .li { display:flex; gap:6px; align-items:flex-start; margin:6px 0; }
   .li > .in { flex:1; min-width:0; }
@@ -295,7 +296,7 @@ function viewList() {
     const d = it.data, photo = (d.photos && d.photos[0]) || d.img || '';
     return h('div', { class: 'row', onclick: () => openEditor(it) },
       photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
-      h('div', { class: 't' }, h('b', {}, titleOf(it), d.archived ? h('span', { class: 'badge', text: 'снято' }) : null),
+      h('div', { class: 't' }, h('b', {}, titleOf(it), d.archived ? h('span', { class: 'badge', text: 'снято' }) : null, d.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
         h('div', { class: 's', text: `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}` })));
   }
   search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
@@ -499,6 +500,20 @@ function openEditor(item, coll) {
     parts.push(field('Ссылка на страницу (если есть, например program/CNCV4.html)', lk));
   }
 
+  // Служебное поле: ссылка на закупку у поставщика. Нужно только владельцу,
+  // на сайт не попадает: sync-content.js переносит в data/*.js известные поля.
+  const supplier = h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://…', value: d.supplierUrl || '' });
+  const supplierOpen = h('a', { class: 'site-link', style: 'display:none', target: '_blank', rel: 'noopener noreferrer' }, 'Открыть у поставщика');
+  function updSupplier() {
+    const u = supplier.value.trim(), ok = /^https?:\/\/\S+$/i.test(u);
+    supplierOpen.style.display = ok ? '' : 'none';
+    if (ok) supplierOpen.href = u;
+  }
+  supplier.addEventListener('input', () => { updSupplier(); markDirty(); }); updSupplier();
+  parts.push(h('h2', { text: 'Закупка (служебное, покупателю не видно)' }),
+    field('Ссылка на закупку у поставщика', supplier, 'Карточка товара на Taobao, 1688 или AliExpress, по которой вы его закупаете. Хранится в карточке, но на сайте и в карточке покупателя не показывается.'),
+    supplierOpen);
+
   const msg = h('div', { class: 'msg', style: 'display:none' });
   const saveBtn = h('button', { class: 'primary' }, item ? 'Сохранить' : 'Добавить и сохранить');
   const dirtyMark = h('div', { id: 'dirtyMark', class: 'hint center', style: 'margin-bottom:4px' });
@@ -534,6 +549,9 @@ function openEditor(item, coll) {
     }
     if (coll === 'products') o.specs = R_.specs.read();
     if (coll === 'catalog') { const l = R_.link.value.trim(); if (l) o.link = l; else delete o.link; }
+    const su = supplier.value.trim();
+    if (su && !/^https?:\/\/\S+$/i.test(su)) throw new Error('Ссылка на закупку у поставщика должна начинаться с http:// или https://. Оставьте поле пустым, если ссылки нет.');
+    if (su) o.supplierUrl = su; else delete o.supplierUrl;
     return o;
   }
 
