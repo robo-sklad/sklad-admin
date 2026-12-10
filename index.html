@@ -225,6 +225,13 @@ function cargoLine(d) {
   if (dims.every(v => v)) parts.push(`${dims.join('×')} см`);
   return parts.length ? 'груз: ' + parts.join(' · ') : '';
 }
+function costLine(d) {
+  if (!(d.costPrice > 0)) return '';
+  const p = Number(d.price);
+  if (!(p > 0)) return 'себестоимость: ' + fmtRub(d.costPrice);
+  const profit = p - d.costPrice;
+  return `себестоимость ${fmtRub(d.costPrice)} · прибыль ${fmtRub(profit)} (${(profit / p * 100).toFixed(0)} %)`;
+}
 function hayOf(it) {
   const d = it.data;
   return norm([COLLS[it.coll].hay, titleOf(it), d.name, d.short, d.desc, d.sku, d.brand, catLabel(it), d.model].join(' '));
@@ -309,7 +316,8 @@ function viewList() {
           `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}`,
           d.archived ? h('span', { class: 'badge', text: 'снято' }) : null,
           d.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
-        cargoLine(d) ? h('div', { class: 's', text: cargoLine(d) }) : null));
+        cargoLine(d) ? h('div', { class: 's', text: cargoLine(d) }) : null,
+        costLine(d) ? h('div', { class: 's', text: costLine(d) }) : null));
   }
   search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
   const tabs = h('div', { class: 'tabs', style: q ? 'display:none' : '' }, COLL_ORDER.map(c =>
@@ -525,7 +533,7 @@ function openEditor(item, coll) {
 
   // Параметры груза в упакованном виде: нужны владельцу для расчёта себестоимости
   // (фактический и объёмный вес). На сайт не попадают так же, как supplierUrl.
-  const num = v => { const s = String(v).trim().replace(',', '.'); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
+  const num = v => { const s = String(v).replace(/[\s\u00a0\u202f]/g, '').replace(',', '.'); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
   const pkgW = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 4,5', value: d.packageWeight != null ? String(d.packageWeight) : '' });
   const pkgDims = [['packageLength', 'Длина, см'], ['packageWidth', 'Ширина, см'], ['packageHeight', 'Высота, см']].map(([key, label]) => {
     const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: d[key] != null ? String(d[key]) : '' });
@@ -542,14 +550,31 @@ function openEditor(item, coll) {
   }
   [pkgW, ...pkgDims.map(x => x.el)].forEach(el => el.addEventListener('input', () => { updCargo(); markDirty(); }));
   updCargo();
+
+  // Себестоимость: закупка + доставка. Владелец правит её сам, когда меняется доставка.
+  const cost = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 3 200', value: d.costPrice != null ? String(d.costPrice) : '' });
+  const costHint = h('div', { class: 'hint' });
+  function updCost() {
+    const c = num(cost.value), p = num(price.value);
+    if (!(c > 0)) { costHint.textContent = 'Себестоимость — закупка плюс доставка. Покупателю не видна; правьте, когда меняется доставка.'; return; }
+    costHint.textContent = p > 0
+      ? `Прибыль ${fmtRub(p - c)} · ${((p - c) / p * 100).toFixed(0)} % от цены ${fmtRub(p)}`
+      : `Себестоимость ${fmtRub(c)} · цена не задана, прибыль не посчитать`;
+  }
+  cost.addEventListener('input', () => { updCost(); markDirty(); });
+  price.addEventListener('input', updCost);
+  updCost();
+
   parts.push(
-    h('h2', { text: 'Закупка и груз (служебное, покупателю не видно)' }),
+    h('h2', { text: 'Закупка, груз и себестоимость (служебное, покупателю не видно)' }),
     field('Ссылка на закупку у поставщика', supplier, 'Карточка товара на Taobao, 1688 или AliExpress, по которой вы его закупаете. Хранится в карточке, но на сайте и в карточке покупателя не показывается.'),
     supplierOpen,
     field('Вес посылки (брутто), кг', pkgW, 'Вес в упакованном виде — как указал поставщик или как замерили при консолидации. Не путать с весом самого изделия.'),
     h('label', { class: 'f', text: 'Габариты посылки, см (Д × Ш × В)' }),
     h('div', { class: 'dimrow' }, ...pkgDims.map(x => h('div', {}, h('label', { class: 'f', text: x.label }), x.el))),
-    cargoHint);
+    cargoHint,
+    field('Себестоимость, ₽', cost, 'Сколько вам стоит товар вместе с доставкой. Вводите сами и обновляйте, когда меняется доставка. На сайте не показывается.'),
+    costHint);
 
   const msg = h('div', { class: 'msg', style: 'display:none' });
   const saveBtn = h('button', { class: 'primary' }, item ? 'Сохранить' : 'Добавить и сохранить');
@@ -595,6 +620,9 @@ function openEditor(item, coll) {
     if (gd.some(v => v !== null) && gd.some(v => v === null)) throw new Error('Заполните все три размера посылки: длина, ширина и высота.');
     if (gw !== null) o.packageWeight = gw; else delete o.packageWeight;
     pkgDims.forEach((x, i) => { if (gd[i] !== null) o[x.key] = gd[i]; else delete o[x.key]; });
+    const cp = num(cost.value);
+    if (cp !== null && (!Number.isFinite(cp) || cp <= 0)) throw new Error('Себестоимость должна быть числом больше нуля (или оставьте поле пустым).');
+    if (cp !== null) o.costPrice = cp; else delete o.costPrice;
     return o;
   }
 
