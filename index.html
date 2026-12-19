@@ -30,8 +30,8 @@
   label.f { display:block; margin:14px 0 4px; font-weight:600; font-size:.95rem; }
   .hint { color:var(--muted); font-size:.88rem; margin-top:3px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
-  .tabs { display:flex; gap:6px; margin:10px 0; }
-  .tabs button { flex:1; padding:8px 4px; font-size:.95rem; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+  .tabs button { flex:1 1 22%; min-width:72px; padding:8px 4px; font-size:.9rem; }
   .tabs button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
   .row { display:flex; align-items:center; gap:10px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; cursor:pointer; }
   .row img, .row .noimg { width:52px; height:52px; border-radius:8px; object-fit:cover; background:#e8ecf1; flex:none; }
@@ -73,13 +73,18 @@
 'use strict';
 /* ====================================================================
    Админка ЧПУ-склад. Один файл: правит карточки товаров
-   в репозитории GitHub (robo-sklad/universal-cnc) через GitHub API.
+   в репозитории GitHub (robo-sklad/universal-cnc) и закупочные поля
+   в приватном robo-sklad/sklad-private через GitHub API.
    Хостится отдельно (GitHub Pages репозитория robo-sklad/sklad-admin),
-   на витрине чпу-склад.рф её нет. Вход — токен GitHub (право Contents
-   только на universal-cnc), хранится только в этом браузере.
-   После сохранения GitHub Actions сам пересобирает сайт.
+   на витрине чпу-склад.рф её нет. Вход — токен GitHub (право Contents:
+   Read and write на universal-cnc и sklad-private), хранится только
+   в этом браузере. После сохранения GitHub Actions сам пересобирает сайт.
    ==================================================================== */
-const OWNER = 'robo-sklad', REPO = 'universal-cnc';
+const OWNER = 'robo-sklad', REPO = 'universal-cnc', PRIV_REPO = 'sklad-private';
+const PRIV_BRANCH = 'main', PROC_PATH = 'procurement.json';
+const PRIV_ACCESS_MSG = 'Токену нужен доступ Contents: Read and write к обоим репозиториям: universal-cnc и sklad-private.';
+const PRIV_KEYS = ['supplierUrl', 'costPrice', 'packageWeight', 'packageLength', 'packageWidth', 'packageHeight', 'notes'];
+const PUBLIC_STRIP = ['supplierUrl', 'costPrice', 'packageWeight', 'packageLength', 'packageWidth', 'packageHeight', '_price', '_img'];
 let BRANCH = 'main', API = 'https://api.github.com';
 // Для проверок на своём компьютере (только localhost): ?api=http://localhost:PORT&branch=имя-ветки
 if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
@@ -99,9 +104,11 @@ const CATALOG_CATS = [['tools','Фрезы и инструмент'],['mechanics
 const COLLS = {
   spindles: { dir: 'spindles', label: 'Шпиндели', tab: 'Шпиндели', hay: 'шпиндели шпиндель', titleKey: 'model', newLabel: 'Добавить шпиндель', photos: true, minPrice: 1 },
   products: { dir: 'products', label: 'Товары', tab: 'Товары', hay: 'товары товар', titleKey: 'title', newLabel: 'Добавить товар', photos: true, minPrice: 1, cats: PRODUCT_CATS },
-  catalog:  { dir: 'catalog',  label: 'Простые позиции', tab: 'Простые', hay: 'простые позиции без страницы', titleKey: 'title', newLabel: 'Добавить позицию', photos: true, minPrice: 0, cats: CATALOG_CATS }
+  catalog:  { dir: 'catalog',  label: 'Простые позиции', tab: 'Простые', hay: 'простые позиции без страницы', titleKey: 'title', newLabel: 'Добавить позицию', photos: true, minPrice: 0, cats: CATALOG_CATS },
+  machines: { dir: '', label: 'Станки', tab: 'Станки', hay: 'станки станок', titleKey: 'title', newLabel: '', photos: false, minPrice: 0 }
 };
-const COLL_ORDER = ['spindles', 'products', 'catalog'];
+const PUBLIC_COLLS = ['spindles', 'products', 'catalog'];
+const COLL_ORDER = ['spindles', 'products', 'catalog', 'machines'];
 
 /* ---------------- вспомогательное ---------------- */
 const $app = document.getElementById('app');
@@ -134,6 +141,7 @@ function siteUrl(coll, d) {
   if (d.link) return SITE + '/' + String(d.link).replace(/^\/+/, '');
   if (coll === 'spindles' && d.slug) return SITE + '/spindles/' + d.slug + '.html';
   if (coll === 'products' && d.slug) return SITE + '/products/' + d.slug + '.html';
+  if (coll === 'machines' && d.slug) return SITE + '/machines/' + d.slug + '.html';
   if (d.sku) return SITE + '/marketplace.html?q=' + encodeURIComponent(d.sku);
   return null;
 }
@@ -177,24 +185,114 @@ async function gh(path, opt) {
   return res.status === 204 ? null : res.json();
 }
 const R = `/repos/${OWNER}/${REPO}`;
+const RP = `/repos/${OWNER}/${PRIV_REPO}`;
 function explain(e) {
   if (e.network) return e.message;
+  if (e.privAccess) return PRIV_ACCESS_MSG;
   if (e.status === 401) return 'Токен не подходит или закончился срок. Выйдите и войдите с новым токеном.';
-  if (e.status === 403 || e.status === 404) return 'Нет прав на запись. При создании токена должны быть выбраны репозиторий universal-cnc и право «Contents: Read and write».';
+  if (e.status === 403 || e.status === 404) return 'Нет прав. При создании токена должны быть выбраны репозитории universal-cnc и sklad-private и право «Contents: Read and write».';
   return 'Ошибка GitHub: ' + e.message;
+}
+function privAccessError(e) {
+  const er = new Error(PRIV_ACCESS_MSG);
+  er.status = e && e.status; er.privAccess = true; er.data = e && e.data;
+  return er;
+}
+function decodeGhFile(cur) {
+  if (cur && cur.content) {
+    const bin = atob(String(cur.content).replace(/\n/g, ''));
+    return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+  }
+  return null;
+}
+function emptyProc() {
+  return { supplierUrl: '', costPrice: null, packageWeight: null, packageLength: null, packageWidth: null, packageHeight: null, notes: '' };
+}
+function procOf(sku) {
+  const it = sku && S.procurement && S.procurement.items && S.procurement.items[String(sku)];
+  return Object.assign(emptyProc(), it || {});
+}
+function stripPrivate(o) { PUBLIC_STRIP.forEach(k => { if (o && k in o) delete o[k]; }); return o; }
+function machinesFromProcurement() {
+  const items = (S.procurement && S.procurement.items) || {};
+  return Object.keys(items).filter(sku => items[sku] && items[sku].section === 'machines').map(sku => {
+    const p = items[sku];
+    return { coll: 'machines', sku, name: sku, data: { sku, title: p.title || '', slug: p.slug || '', category: p.category || '', cat: p.category || '' } };
+  }).sort((a, b) => skuNum(a) - skuNum(b) || String(a.sku).localeCompare(String(b.sku)));
 }
 
 /* ---------------- данные ---------------- */
-const S = { items: { spindles: [], products: [], catalog: [] }, tab: 'spindles', query: '', loaded: false };
+const S = { items: { spindles: [], products: [], catalog: [], machines: [] }, tab: 'spindles', query: '', loaded: false, procurement: null, procSha: null };
 function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (e) { return {}; } }
 function writeCache(c) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch (e) {} }
 function skuNum(it) { const n = parseInt(it.data && it.data.sku, 10); return isNaN(n) ? 1e9 : n; }
 
+async function loadProcurement() {
+  let cur;
+  try {
+    cur = await gh(`${RP}/contents/${PROC_PATH}?ref=${encodeURIComponent(PRIV_BRANCH)}`);
+  } catch (e) {
+    if (e.status === 403 || e.status === 404) throw privAccessError(e);
+    throw e;
+  }
+  let text = decodeGhFile(cur);
+  if (text == null && cur && cur.sha) text = await gh(`${RP}/git/blobs/${cur.sha}`, { raw: true });
+  let obj; try { obj = JSON.parse(text); } catch (e) { throw new Error('Не удалось прочитать procurement.json в sklad-private.'); }
+  if (!obj || typeof obj.items !== 'object' || !obj.items) throw new Error('Файл procurement.json в sklad-private повреждён.');
+  S.procurement = obj; S.procSha = cur.sha;
+  return obj;
+}
+
+function applyProcPatch(obj, sku, patch, meta) {
+  obj.items = obj.items || {};
+  const prev = obj.items[sku] || {};
+  obj.items[sku] = Object.assign({}, prev, {
+    section: prev.section || (meta && meta.section) || '',
+    category: (meta && meta.category) || prev.category || '',
+    slug: (meta && meta.slug) || prev.slug || '',
+    title: (meta && meta.title) || prev.title || '',
+    supplierUrl: patch.supplierUrl || '',
+    costPrice: patch.costPrice == null ? null : patch.costPrice,
+    packageWeight: patch.packageWeight == null ? null : patch.packageWeight,
+    packageLength: patch.packageLength == null ? null : patch.packageLength,
+    packageWidth: patch.packageWidth == null ? null : patch.packageWidth,
+    packageHeight: patch.packageHeight == null ? null : patch.packageHeight,
+    notes: patch.notes || ''
+  });
+  obj.version = obj.version || 1;
+  obj.updatedAt = new Date().toISOString();
+}
+
+async function putProcurement(message) {
+  const res = await gh(`${RP}/contents/${PROC_PATH}`, { method: 'PUT', body: {
+    message, content: utf8ToB64(JSON.stringify(S.procurement, null, 2) + '\n'), branch: PRIV_BRANCH, sha: S.procSha
+  } });
+  S.procSha = res.content.sha;
+}
+
+async function saveProcurementItem(sku, patch, meta, message) {
+  applyProcPatch(S.procurement, sku, patch, meta);
+  try {
+    await putProcurement(message);
+  } catch (e) {
+    if (e.status === 403 || e.status === 404) throw privAccessError(e);
+    if (e.status !== 409 && e.status !== 422) throw e;
+    await loadProcurement();
+    applyProcPatch(S.procurement, sku, patch, meta);
+    try { await putProcurement(message); }
+    catch (e2) {
+      if (e2.status === 403 || e2.status === 404) throw privAccessError(e2);
+      throw e2;
+    }
+  }
+  if (S.items.machines) S.items.machines = machinesFromProcurement();
+}
+
 async function loadAll(onProgress) {
   const cache = readCache(), keep = {};
-  const result = { spindles: [], products: [], catalog: [] };
+  const result = { spindles: [], products: [], catalog: [], machines: [] };
   const jobs = [];
-  for (const c of COLL_ORDER) {
+  for (const c of PUBLIC_COLLS) {
     const list = await gh(`${R}/contents/content/${COLLS[c].dir}?ref=${encodeURIComponent(BRANCH)}`);
     for (const f of list) if (f.type === 'file' && f.name.endsWith('.json')) jobs.push({ c, f });
   }
@@ -207,34 +305,40 @@ async function loadAll(onProgress) {
       if (text == null) text = await gh(`${R}/git/blobs/${f.sha}`, { raw: true });
       keep[f.sha] = text;
       let data; try { data = JSON.parse(text); } catch (e) { data = null; }
-      if (data) result[c].push({ coll: c, path: f.path, name: f.name, sha: f.sha, data });
+      if (data) { stripPrivate(data); result[c].push({ coll: c, path: f.path, name: f.name, sha: f.sha, data }); }
       onProgress && onProgress(++done, jobs.length);
     }
   }
   await Promise.all([worker(), worker(), worker(), worker(), worker()]);
-  for (const c of COLL_ORDER) result[c].sort((a, b) => skuNum(a) - skuNum(b) || a.name.localeCompare(b.name));
-  S.items = result; S.loaded = true;
+  for (const c of PUBLIC_COLLS) result[c].sort((a, b) => skuNum(a) - skuNum(b) || a.name.localeCompare(b.name));
+  S.items = result;
+  await loadProcurement();
+  S.items.machines = machinesFromProcurement();
+  S.loaded = true;
   writeCache(keep);
 }
 
 const titleOf = it => String(it.data[COLLS[it.coll].titleKey] || it.data.title || it.data.model || it.data.name || '(без названия)');
-function catLabel(it) { const cats = COLLS[it.coll].cats; if (!cats) return ''; const m = cats.find(c => c[0] === it.data.cat); return m ? m[1] : ''; }
+function catLabel(it) {
+  if (it.coll === 'machines') return it.data.category || it.data.cat || '';
+  const cats = COLLS[it.coll].cats; if (!cats) return ''; const m = cats.find(c => c[0] === it.data.cat); return m ? m[1] : (it.data.cat || '');
+}
 function cargoLine(d) {
   const dims = [d.packageLength, d.packageWidth, d.packageHeight], parts = [];
   if (d.packageWeight) parts.push(`${d.packageWeight} кг`);
   if (dims.every(v => v)) parts.push(`${dims.join('×')} см`);
   return parts.length ? 'груз: ' + parts.join(' · ') : '';
 }
-function costLine(d) {
-  if (!(d.costPrice > 0)) return '';
-  const p = Number(d.price);
-  if (!(p > 0)) return 'себестоимость: ' + fmtRub(d.costPrice);
-  const profit = p - d.costPrice;
-  return `себестоимость ${fmtRub(d.costPrice)} · прибыль ${fmtRub(profit)} (${(profit / p * 100).toFixed(0)} %)`;
+function costLine(proc, price) {
+  if (!(proc.costPrice > 0)) return '';
+  const p = Number(price);
+  if (!(p > 0)) return 'себестоимость: ' + fmtRub(proc.costPrice);
+  const profit = p - proc.costPrice;
+  return `себестоимость ${fmtRub(proc.costPrice)} · прибыль ${fmtRub(profit)} (${(profit / p * 100).toFixed(0)} %)`;
 }
 function hayOf(it) {
-  const d = it.data;
-  return norm([COLLS[it.coll].hay, titleOf(it), d.name, d.short, d.desc, d.sku, d.brand, catLabel(it), d.model].join(' '));
+  const d = it.data, proc = procOf(d.sku);
+  return norm([COLLS[it.coll].hay, titleOf(it), d.name, d.short, d.desc, d.sku, d.brand, catLabel(it), d.model, d.category, d.slug, proc.notes].join(' '));
 }
 function matches(it, q) {
   const hay = hayOf(it);
@@ -253,13 +357,14 @@ function viewLogin(msg) {
     token = t;
     try {
       await gh(R);
+      try { await gh(RP); } catch (e) { if (e.status === 403 || e.status === 404) throw privAccessError(e); throw e; }
       saveToken(t);
       await openList();
     } catch (e) {
       token = null; btn.disabled = false; btn.textContent = 'Войти';
       err.style.display = '';
       err.textContent = e.status === 401 ? 'Токен не подходит. Проверьте, что скопировали его целиком.' :
-        e.status === 404 ? 'Токен не видит репозиторий universal-cnc. При создании токена выберите именно этот репозиторий.' : explain(e);
+        (e.privAccess || e.status === 404 || e.status === 403) ? PRIV_ACCESS_MSG : explain(e);
     }
   }
   btn.addEventListener('click', go);
@@ -268,7 +373,7 @@ function viewLogin(msg) {
     h('h1', { class: 'center', text: 'Админка ЧПУ-склад' }),
     h('div', { class: 'card', style: 'margin-top:18px' },
       h('label', { class: 'f', style: 'margin-top:0', text: 'Токен GitHub' }), inp, err, btn,
-      h('div', { class: 'hint', text: 'Токен нужен один раз, он хранится только в этом браузере.' }))));
+      h('div', { class: 'hint', text: 'Токен нужен один раз, он хранится только в этом браузере. Нужны репозитории universal-cnc и sklad-private с правом Contents: Read and write.' }))));
 }
 
 /* ---------------- список ---------------- */
@@ -287,7 +392,7 @@ function logout() { if (confirm('Выйти? Токен будет удалён 
 
 function viewList() {
   const q = S.query.trim();
-  const search = h('input', { type: 'text', placeholder: 'Поиск: название, артикул, «шпиндели»…', value: S.query, autocomplete: 'off', enterkeyhint: 'search' });
+  const search = h('input', { type: 'text', placeholder: 'Поиск: название, артикул, «станки»…', value: S.query, autocomplete: 'off', enterkeyhint: 'search' });
   const body = h('div');
   function renderRows() {
     body.replaceChildren();
@@ -303,21 +408,35 @@ function viewList() {
       if (!total) body.append(h('div', { class: 'card center', text: 'Ничего не найдено' }));
     } else {
       const c = S.tab;
-      body.append(h('button', { class: 'primary', style: 'width:100%', onclick: () => openEditor(null, c) }, '＋ ' + COLLS[c].newLabel));
+      if (c !== 'machines') body.append(h('button', { class: 'primary', style: 'width:100%', onclick: () => openEditor(null, c) }, '＋ ' + COLLS[c].newLabel));
       body.append(...S.items[c].map(row));
     }
   }
   function row(it) {
-    const d = it.data, photo = (d.photos && d.photos[0]) || d.img || '';
+    const d = it.data, proc = procOf(d.sku);
+    if (it.coll === 'machines') {
+      const url = siteUrl('machines', d);
+      const link = url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation(), text: 'Открыть на сайте' }) : null;
+      return h('div', { class: 'row', onclick: () => openEditor(it) },
+        h('div', { class: 'noimg' }),
+        h('div', { class: 't' }, h('b', {}, titleOf(it)),
+          h('div', { class: 's' },
+            `арт. ${d.sku || '—'} · ${d.category || d.cat || 'станки'}`,
+            proc.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
+          cargoLine(proc) ? h('div', { class: 's', text: cargoLine(proc) }) : null,
+          costLine(proc, d.price) ? h('div', { class: 's', text: costLine(proc, d.price) }) : null,
+          link ? h('div', { class: 's' }, link) : null));
+    }
+    const photo = (d.photos && d.photos[0]) || d.img || '';
     return h('div', { class: 'row', onclick: () => openEditor(it) },
       photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
       h('div', { class: 't' }, h('b', {}, titleOf(it)),
         h('div', { class: 's' },
           `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}`,
           d.archived ? h('span', { class: 'badge', text: 'снято' }) : null,
-          d.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
-        cargoLine(d) ? h('div', { class: 's', text: cargoLine(d) }) : null,
-        costLine(d) ? h('div', { class: 's', text: costLine(d) }) : null));
+          proc.supplierUrl ? h('span', { class: 'badge buy', text: 'закупка' }) : null),
+        cargoLine(proc) ? h('div', { class: 's', text: cargoLine(proc) }) : null,
+        costLine(proc, d.price) ? h('div', { class: 's', text: costLine(proc, d.price) }) : null));
   }
   search.addEventListener('input', () => { S.query = search.value; tabs.style.display = S.query.trim() ? 'none' : ''; renderRows(); });
   const tabs = h('div', { class: 'tabs', style: q ? 'display:none' : '' }, COLL_ORDER.map(c =>
@@ -451,8 +570,146 @@ function selectEl(opts, value, withBlank) {
   return s;
 }
 
+function procurementEditor(proc, priceEl) {
+  const supplier = h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://…', value: proc.supplierUrl || '' });
+  const supplierOpen = h('a', { class: 'site-link', style: 'display:none', target: '_blank', rel: 'noopener noreferrer' }, 'Открыть у поставщика');
+  function updSupplier() {
+    const u = supplier.value.trim(), ok = /^https?:\/\/\S+$/i.test(u);
+    supplierOpen.style.display = ok ? '' : 'none';
+    if (ok) supplierOpen.href = u;
+  }
+  supplier.addEventListener('input', () => { updSupplier(); markDirty(); }); updSupplier();
+
+  const num = v => { const s = String(v).replace(/[\s\u00a0\u202f]/g, '').replace(',', '.'); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
+  const pkgW = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 4,5', value: proc.packageWeight != null ? String(proc.packageWeight) : '' });
+  const pkgDims = [['packageLength', 'Длина, см'], ['packageWidth', 'Ширина, см'], ['packageHeight', 'Высота, см']].map(([key, label]) => {
+    const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: proc[key] != null ? String(proc[key]) : '' });
+    return { key, label, el };
+  });
+  const cargoHint = h('div', { class: 'hint' });
+  function updCargo() {
+    const w = num(pkgW.value), dims = pkgDims.map(x => num(x.el.value));
+    if (w > 0 && dims.every(v => v > 0)) {
+      cargoHint.textContent = `Объёмный вес: ${(dims[0] * dims[1] * dims[2] / 6000).toFixed(1)} кг (Д × Ш × В ÷ 6000). Перевозчик считает по большему из фактического и объёмного.`;
+    } else {
+      cargoHint.textContent = 'Заполните вес и все три размера — покажу объёмный вес для расчёта доставки.';
+    }
+  }
+  [pkgW, ...pkgDims.map(x => x.el)].forEach(el => el.addEventListener('input', () => { updCargo(); markDirty(); }));
+  updCargo();
+
+  const cost = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 3 200', value: proc.costPrice != null ? String(proc.costPrice) : '' });
+  const costHint = h('div', { class: 'hint' });
+  function updCost() {
+    const c = num(cost.value), p = priceEl ? num(priceEl.value) : null;
+    if (!(c > 0)) { costHint.textContent = 'Себестоимость — закупка плюс доставка. Покупателю не видна; правьте, когда меняется доставка.'; return; }
+    costHint.textContent = p > 0
+      ? `Прибыль ${fmtRub(p - c)} · ${((p - c) / p * 100).toFixed(0)} % от цены ${fmtRub(p)}`
+      : `Себестоимость ${fmtRub(c)} · цена не задана, прибыль не посчитать`;
+  }
+  cost.addEventListener('input', () => { updCost(); markDirty(); });
+  if (priceEl) priceEl.addEventListener('input', updCost);
+  updCost();
+
+  const notes = h('textarea', { placeholder: 'Заметки по закупке' }); notes.value = proc.notes || '';
+  notes.addEventListener('input', markDirty);
+
+  function read() {
+    const su = supplier.value.trim();
+    if (su && !/^https?:\/\/\S+$/i.test(su)) throw new Error('Ссылка на закупку у поставщика должна начинаться с http:// или https://. Оставьте поле пустым, если ссылки нет.');
+    const gw = num(pkgW.value), gd = pkgDims.map(x => num(x.el.value));
+    if (gw !== null && (!Number.isFinite(gw) || gw <= 0)) throw new Error('Вес посылки должен быть числом больше нуля (или оставьте поле пустым).');
+    if (gd.some(v => Number.isNaN(v) || (v !== null && v <= 0))) throw new Error('Габариты посылки — три числа в сантиметрах (или оставьте все три поля пустыми).');
+    if (gd.some(v => v !== null) && gd.some(v => v === null)) throw new Error('Заполните все три размера посылки: длина, ширина и высота.');
+    const cp = num(cost.value);
+    if (cp !== null && (!Number.isFinite(cp) || cp <= 0)) throw new Error('Себестоимость должна быть числом больше нуля (или оставьте поле пустым).');
+    return {
+      supplierUrl: su,
+      costPrice: cp,
+      packageWeight: gw,
+      packageLength: gd[0],
+      packageWidth: gd[1],
+      packageHeight: gd[2],
+      notes: notes.value.trim()
+    };
+  }
+
+  return {
+    nodes: [
+      h('h2', { text: 'Закупка, груз и себестоимость (служебное, покупателю не видно)' }),
+      field('Ссылка на закупку у поставщика', supplier, 'Карточка товара на Taobao, 1688 или AliExpress. Хранится в приватном репозитории sklad-private и на сайте не показывается.'),
+      supplierOpen,
+      field('Вес посылки (брутто), кг', pkgW, 'Вес в упакованном виде — как указал поставщик или как замерили при консолидации. Не путать с весом самого изделия.'),
+      h('label', { class: 'f', text: 'Габариты посылки, см (Д × Ш × В)' }),
+      h('div', { class: 'dimrow' }, ...pkgDims.map(x => h('div', {}, h('label', { class: 'f', text: x.label }), x.el))),
+      cargoHint,
+      field('Себестоимость, ₽', cost, 'Сколько вам стоит товар вместе с доставкой. Вводите сами и обновляйте, когда меняется доставка. На сайте не показывается.'),
+      costHint,
+      field('Заметки по закупке', notes, 'Служебные заметки. Хранятся только в sklad-private.')
+    ],
+    read, updCost
+  };
+}
+
+function procMetaFromCard(coll, d) {
+  return {
+    section: coll,
+    category: d.cat || d.category || coll,
+    slug: d.slug || '',
+    title: String(d.title || d.model || d.name || '')
+  };
+}
+
+function openMachineEditor(item) {
+  const d = item.data, proc = procOf(d.sku);
+  dirty = false;
+  const procEd = procurementEditor(proc, null);
+  const msg = h('div', { class: 'msg', style: 'display:none' });
+  const saveBtn = h('button', { class: 'primary' }, 'Сохранить');
+  const dirtyMark = h('div', { id: 'dirtyMark', class: 'hint center', style: 'margin-bottom:4px' });
+  function showMsg(kind, text, extra) {
+    msg.className = 'msg ' + kind;
+    msg.replaceChildren(text ? document.createTextNode(text) : '');
+    if (extra) msg.append(document.createElement('br'), extra);
+    msg.style.display = '';
+  }
+  async function doSave() {
+    msg.style.display = 'none';
+    let patch;
+    try { patch = procEd.read(); } catch (e) { showMsg('err', e.message); return; }
+    saveBtn.disabled = true; saveBtn.replaceChildren(h('span', { class: 'spin' }), 'Сохраняю…');
+    try {
+      await saveProcurementItem(String(d.sku), patch, {
+        section: 'machines', category: d.category || d.cat || 'machines', slug: d.slug || '', title: d.title || ''
+      }, `Админка: закупка станка «${String(d.title || d.sku).slice(0, 80)}»`);
+      dirty = false; dirtyMark.textContent = '';
+      showMsg('ok', 'Сохранено в sklad-private.', siteLinkEl('machines', d, false));
+      msg.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      showMsg('err', explain(e));
+      if (e.status === 401) clearToken();
+    } finally {
+      saveBtn.disabled = false; saveBtn.textContent = 'Сохранить';
+    }
+  }
+  saveBtn.addEventListener('click', doSave);
+  const back = () => { if (dirty && !confirm('Есть несохранённые правки. Выйти без сохранения?')) return; dirty = false; viewList(); };
+  $app.replaceChildren(
+    h('div', { class: 'top' }, h('button', { class: 'small', onclick: back }, '← К списку'), h('h1', { text: 'Станок' })),
+    h('div', { class: 'wrap' },
+      h('div', { class: 'hint', text: `Артикул ${d.sku}${d.slug ? ' · страница: /machines/' + d.slug + '.html' : ''}` }),
+      siteLinkEl('machines', d, false),
+      h('div', { class: 'card' },
+        h('div', { class: 'hint', text: d.category ? 'Категория: ' + d.category : '' }),
+        h('h2', { text: d.title || '(без названия)' }),
+        ...procEd.nodes)),
+    h('div', { class: 'bar' }, h('div', { class: 'in' }, msg, dirtyMark, saveBtn)));
+  window.scrollTo(0, 0);
+}
+
 function openEditor(item, coll) {
   coll = coll || item.coll;
+  if (coll === 'machines') return openMachineEditor(item);
   const C = COLLS[coll];
   const d = item ? clone(item.data) : { };
   dirty = false;
@@ -520,61 +777,8 @@ function openEditor(item, coll) {
     parts.push(field('Ссылка на страницу (если есть, например program/CNCV4.html)', lk));
   }
 
-  // Служебное поле: ссылка на закупку у поставщика. Нужно только владельцу,
-  // на сайт не попадает: sync-content.js переносит в data/*.js известные поля.
-  const supplier = h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://…', value: d.supplierUrl || '' });
-  const supplierOpen = h('a', { class: 'site-link', style: 'display:none', target: '_blank', rel: 'noopener noreferrer' }, 'Открыть у поставщика');
-  function updSupplier() {
-    const u = supplier.value.trim(), ok = /^https?:\/\/\S+$/i.test(u);
-    supplierOpen.style.display = ok ? '' : 'none';
-    if (ok) supplierOpen.href = u;
-  }
-  supplier.addEventListener('input', () => { updSupplier(); markDirty(); }); updSupplier();
-
-  // Параметры груза в упакованном виде: нужны владельцу для расчёта себестоимости
-  // (фактический и объёмный вес). На сайт не попадают так же, как supplierUrl.
-  const num = v => { const s = String(v).replace(/[\s\u00a0\u202f]/g, '').replace(',', '.'); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
-  const pkgW = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 4,5', value: d.packageWeight != null ? String(d.packageWeight) : '' });
-  const pkgDims = [['packageLength', 'Длина, см'], ['packageWidth', 'Ширина, см'], ['packageHeight', 'Высота, см']].map(([key, label]) => {
-    const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: d[key] != null ? String(d[key]) : '' });
-    return { key, label, el };
-  });
-  const cargoHint = h('div', { class: 'hint' });
-  function updCargo() {
-    const w = num(pkgW.value), dims = pkgDims.map(x => num(x.el.value));
-    if (w > 0 && dims.every(v => v > 0)) {
-      cargoHint.textContent = `Объёмный вес: ${(dims[0] * dims[1] * dims[2] / 6000).toFixed(1)} кг (Д × Ш × В ÷ 6000). Перевозчик считает по большему из фактического и объёмного.`;
-    } else {
-      cargoHint.textContent = 'Заполните вес и все три размера — покажу объёмный вес для расчёта доставки.';
-    }
-  }
-  [pkgW, ...pkgDims.map(x => x.el)].forEach(el => el.addEventListener('input', () => { updCargo(); markDirty(); }));
-  updCargo();
-
-  // Себестоимость: закупка + доставка. Владелец правит её сам, когда меняется доставка.
-  const cost = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например 3 200', value: d.costPrice != null ? String(d.costPrice) : '' });
-  const costHint = h('div', { class: 'hint' });
-  function updCost() {
-    const c = num(cost.value), p = num(price.value);
-    if (!(c > 0)) { costHint.textContent = 'Себестоимость — закупка плюс доставка. Покупателю не видна; правьте, когда меняется доставка.'; return; }
-    costHint.textContent = p > 0
-      ? `Прибыль ${fmtRub(p - c)} · ${((p - c) / p * 100).toFixed(0)} % от цены ${fmtRub(p)}`
-      : `Себестоимость ${fmtRub(c)} · цена не задана, прибыль не посчитать`;
-  }
-  cost.addEventListener('input', () => { updCost(); markDirty(); });
-  price.addEventListener('input', updCost);
-  updCost();
-
-  parts.push(
-    h('h2', { text: 'Закупка, груз и себестоимость (служебное, покупателю не видно)' }),
-    field('Ссылка на закупку у поставщика', supplier, 'Карточка товара на Taobao, 1688 или AliExpress, по которой вы его закупаете. Хранится в карточке, но на сайте и в карточке покупателя не показывается.'),
-    supplierOpen,
-    field('Вес посылки (брутто), кг', pkgW, 'Вес в упакованном виде — как указал поставщик или как замерили при консолидации. Не путать с весом самого изделия.'),
-    h('label', { class: 'f', text: 'Габариты посылки, см (Д × Ш × В)' }),
-    h('div', { class: 'dimrow' }, ...pkgDims.map(x => h('div', {}, h('label', { class: 'f', text: x.label }), x.el))),
-    cargoHint,
-    field('Себестоимость, ₽', cost, 'Сколько вам стоит товар вместе с доставкой. Вводите сами и обновляйте, когда меняется доставка. На сайте не показывается.'),
-    costHint);
+  const procEd = procurementEditor(procOf(d.sku), price);
+  parts.push(...procEd.nodes);
 
   const msg = h('div', { class: 'msg', style: 'display:none' });
   const saveBtn = h('button', { class: 'primary' }, item ? 'Сохранить' : 'Добавить и сохранить');
@@ -611,25 +815,13 @@ function openEditor(item, coll) {
     }
     if (coll === 'products') o.specs = R_.specs.read();
     if (coll === 'catalog') { const l = R_.link.value.trim(); if (l) o.link = l; else delete o.link; }
-    const su = supplier.value.trim();
-    if (su && !/^https?:\/\/\S+$/i.test(su)) throw new Error('Ссылка на закупку у поставщика должна начинаться с http:// или https://. Оставьте поле пустым, если ссылки нет.');
-    if (su) o.supplierUrl = su; else delete o.supplierUrl;
-    const gw = num(pkgW.value), gd = pkgDims.map(x => num(x.el.value));
-    if (gw !== null && (!Number.isFinite(gw) || gw <= 0)) throw new Error('Вес посылки должен быть числом больше нуля (или оставьте поле пустым).');
-    if (gd.some(v => Number.isNaN(v) || (v !== null && v <= 0))) throw new Error('Габариты посылки — три числа в сантиметрах (или оставьте все три поля пустыми).');
-    if (gd.some(v => v !== null) && gd.some(v => v === null)) throw new Error('Заполните все три размера посылки: длина, ширина и высота.');
-    if (gw !== null) o.packageWeight = gw; else delete o.packageWeight;
-    pkgDims.forEach((x, i) => { if (gd[i] !== null) o[x.key] = gd[i]; else delete o[x.key]; });
-    const cp = num(cost.value);
-    if (cp !== null && (!Number.isFinite(cp) || cp <= 0)) throw new Error('Себестоимость должна быть числом больше нуля (или оставьте поле пустым).');
-    if (cp !== null) o.costPrice = cp; else delete o.costPrice;
-    return o;
+    return stripPrivate(o);
   }
 
   async function doSave() {
     msg.style.display = 'none';
     // проверка полей до обращения к GitHub
-    try { collect(clone(d)); } catch (e) { showMsg('err', e.message); return; }
+    try { collect(clone(d)); procEd.read(); } catch (e) { showMsg('err', e.message); return; }
     const wasNew = !item;
     saveBtn.disabled = true; saveBtn.replaceChildren(h('span', { class: 'spin' }), 'Сохраняю…');
     try {
@@ -649,7 +841,7 @@ function openEditor(item, coll) {
           if (cur.sha !== item.sha) {
             const remoteText = await gh(`${R}/git/blobs/${cur.sha}`, { raw: true });
             const remote = JSON.parse(remoteText);
-            if (stripBot(remote) !== stripBot(item.data) && attempt === 1) {
+            if (stripBot(stripPrivate(clone(remote))) !== stripBot(item.data) && attempt === 1) {
               if (!confirm('Эта карточка изменилась после того, как вы её открыли (кто-то правил её в другом месте).\n\nOK — сохранить мои правки поверх.\nОтмена — ничего не сохранять (потом нажмите «Обновить» в списке).')) throw Object.assign(new Error('Сохранение отменено: карточка изменилась. Вернитесь к списку, нажмите «Обновить» и откройте её заново.'), { soft: true });
             }
             base = remote;
@@ -658,6 +850,7 @@ function openEditor(item, coll) {
         finalObj = collect(base);
         finalObj.photos = ph.map(p => p.path);
         if ('img' in finalObj) delete finalObj.img;
+        stripPrivate(finalObj);
         const text = JSON.stringify(finalObj, null, 2) + '\n';
         const jb = await gh(`${R}/git/blobs`, { method: 'POST', body: { content: utf8ToB64(text), encoding: 'base64' } });
         jsonSha = jb.sha;
@@ -682,8 +875,15 @@ function openEditor(item, coll) {
       const c = readCache(); try { c[jsonSha] = JSON.stringify(finalObj, null, 2) + '\n'; writeCache(c); } catch (e) {}
       Object.assign(d, finalObj);
       photos.setSaved();
+      const sku = finalObj.sku || d.sku;
+      if (sku) {
+        await saveProcurementItem(String(sku), procEd.read(), procMetaFromCard(coll, finalObj),
+          `Админка: закупка «${String(finalObj[C.titleKey] || sku).slice(0, 80)}»`);
+      }
       dirty = false; dirtyMark.textContent = '';
-      showMsg('ok', wasNew ? 'Сохранено, на сайте через 1–3 минуты. Артикул и адрес страницы появятся после сборки (нажмите «Обновить» в списке).' : 'Сохранено, на сайте через 1–3 минуты.', siteLinkEl(coll, d, true));
+      showMsg('ok', wasNew
+        ? (sku ? 'Сохранено, на сайте через 1–3 минуты. Артикул и адрес страницы появятся после сборки (нажмите «Обновить» в списке).' : 'Карточка сохранена, на сайте через 1–3 минуты. Закупочные поля можно заполнить после появления артикула — нажмите «Обновить» в списке.')
+        : 'Сохранено, на сайте через 1–3 минуты.', siteLinkEl(coll, d, true));
       msg.scrollIntoView({ block: 'nearest' });
     } catch (e) {
       showMsg(e.soft ? 'info' : 'err', e.soft ? e.message : explain(e));
