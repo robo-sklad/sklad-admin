@@ -33,7 +33,7 @@
   .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
   .tabs button { flex:1 1 22%; min-width:72px; padding:8px 4px; font-size:.9rem; }
   .tabs button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
-  .row { display:flex; align-items:center; gap:10px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; cursor:pointer; }
+  .row { display:flex; align-items:center; gap:10px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:12px; margin:8px 0; cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 72px; }
   .row img, .row .noimg { width:52px; height:52px; border-radius:8px; object-fit:cover; background:#e8ecf1; flex:none; }
   .row .t { flex:1; min-width:0; }
   .row .t b { display:block; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
@@ -166,7 +166,7 @@ const stripBot = o => { const c = clone(o); BOT_KEYS.forEach(k => delete c[k]); 
 let token = null, tokenPersisted = true;
 function loadToken() { try { return localStorage.getItem(TOKEN_KEY) || null; } catch (e) { return null; } }
 function saveToken(t) { try { localStorage.setItem(TOKEN_KEY, t); tokenPersisted = localStorage.getItem(TOKEN_KEY) === t; } catch (e) { tokenPersisted = false; } }
-function clearToken() { token = null; try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(CACHE_KEY); } catch (e) {} }
+function clearToken() { token = null; try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(CACHE_KEY); } catch (e) {} clearCardCache(); }
 
 /* ---------------- GitHub API ---------------- */
 async function gh(path, opt) {
@@ -222,10 +222,114 @@ function machinesFromProcurement() {
 }
 
 /* ---------------- данные ---------------- */
-const S = { items: { spindles: [], products: [], catalog: [], machines: [] }, tab: 'spindles', query: '', loaded: false, procurement: null, procSha: null };
-function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (e) { return {}; } }
-function writeCache(c) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch (e) {} }
+const S = { items: { spindles: [], products: [], catalog: [], machines: [] }, tab: 'spindles', query: '', loaded: false, procurement: null, procSha: null, view: 'login' };
 function skuNum(it) { const n = parseInt(it.data && it.data.sku, 10); return isNaN(n) ? 1e9 : n; }
+
+/* Кэш JSON-карточек: IndexedDB без лимита ~5 МБ у localStorage. Ключ — git sha. */
+const IDB_NAME = 'cncAdminIDB', IDB_VER = 1, SNAP_KEY = 'snapshot';
+let idbDb = null, idbFailed = false;
+const memBlobs = new Map();
+function idbOpen() {
+  if (idbFailed) return Promise.resolve(null);
+  if (idbDb) return Promise.resolve(idbDb);
+  if (typeof indexedDB === 'undefined') { idbFailed = true; return Promise.resolve(null); }
+  return new Promise(resolve => {
+    let req;
+    try { req = indexedDB.open(IDB_NAME, IDB_VER); }
+    catch (e) { idbFailed = true; resolve(null); return; }
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+    };
+    req.onsuccess = () => { idbDb = req.result; resolve(idbDb); };
+    req.onerror = () => { idbFailed = true; resolve(null); };
+  });
+}
+function idbTx(store, mode, run) {
+  return idbOpen().then(db => {
+    if (!db) return null;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(store, mode);
+        const st = tx.objectStore(store);
+        const bag = { value: null };
+        run(st, bag);
+        tx.oncomplete = () => resolve(bag.value);
+        tx.onerror = () => resolve(null);
+        tx.onabort = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  });
+}
+function readLegacyCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (e) { return {}; } }
+async function migrateLegacyCache() {
+  const old = readLegacyCache();
+  const keys = Object.keys(old);
+  if (!keys.length) return;
+  const map = {};
+  keys.forEach(k => { if (typeof old[k] === 'string') map[k] = old[k]; });
+  await cachePutMany(map);
+  try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
+}
+async function cacheGetMany(shas) {
+  const out = {};
+  const miss = [];
+  for (const sha of shas) {
+    if (memBlobs.has(sha)) out[sha] = memBlobs.get(sha);
+    else miss.push(sha);
+  }
+  if (!miss.length) return out;
+  const fromIdb = await idbTx('blobs', 'readonly', (st, bag) => {
+    bag.value = {};
+    miss.forEach(sha => {
+      const r = st.get(sha);
+      r.onsuccess = () => { if (typeof r.result === 'string') bag.value[sha] = r.result; };
+    });
+  });
+  if (fromIdb) {
+    for (const sha of Object.keys(fromIdb)) { out[sha] = fromIdb[sha]; memBlobs.set(sha, fromIdb[sha]); }
+  } else {
+    const old = readLegacyCache();
+    for (const sha of miss) if (typeof old[sha] === 'string') { out[sha] = old[sha]; memBlobs.set(sha, old[sha]); }
+  }
+  return out;
+}
+async function cachePutMany(map) {
+  const entries = Object.entries(map || {});
+  if (!entries.length) return;
+  entries.forEach(([sha, text]) => { if (typeof text === 'string') memBlobs.set(sha, text); });
+  await idbTx('blobs', 'readwrite', st => { entries.forEach(([sha, text]) => { if (typeof text === 'string') st.put(text, sha); }); });
+}
+async function cachePut(sha, text) { if (sha && typeof text === 'string') await cachePutMany({ [sha]: text }); }
+async function cachePrune(keepShas) {
+  const keep = new Set(keepShas);
+  for (const sha of [...memBlobs.keys()]) if (!keep.has(sha)) memBlobs.delete(sha);
+  await idbTx('blobs', 'readwrite', st => {
+    const r = st.getAllKeys();
+    r.onsuccess = () => { (r.result || []).forEach(k => { if (!keep.has(k)) st.delete(k); }); };
+  });
+}
+async function readSnapshot() {
+  const snap = await idbTx('kv', 'readonly', (st, bag) => {
+    const r = st.get(SNAP_KEY);
+    r.onsuccess = () => { bag.value = r.result || null; };
+  });
+  if (!snap || snap.branch !== BRANCH || snap.api !== API || !snap.items) return null;
+  return snap;
+}
+async function writeSnapshot() {
+  if (!S.loaded) return;
+  const snap = { branch: BRANCH, api: API, items: S.items, procurement: S.procurement, procSha: S.procSha, savedAt: Date.now() };
+  await idbTx('kv', 'readwrite', st => { st.put(snap, SNAP_KEY); });
+}
+function clearCardCache() {
+  memBlobs.clear();
+  try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
+  const db = idbDb; idbDb = null;
+  try { if (db) db.close(); } catch (e) {}
+  try { indexedDB.deleteDatabase(IDB_NAME); } catch (e) {}
+}
 
 async function loadProcurement() {
   let cur;
@@ -288,34 +392,121 @@ async function saveProcurementItem(sku, patch, meta, message) {
   if (S.items.machines) S.items.machines = machinesFromProcurement();
 }
 
-async function loadAll(onProgress) {
-  const cache = readCache(), keep = {};
-  const result = { spindles: [], products: [], catalog: [], machines: [] };
-  const jobs = [];
-  for (const c of PUBLIC_COLLS) {
-    const list = await gh(`${R}/contents/content/${COLLS[c].dir}?ref=${encodeURIComponent(BRANCH)}`);
-    for (const f of list) if (f.type === 'file' && f.name.endsWith('.json')) jobs.push({ c, f });
+async function ghGraphql(query, variables) {
+  const headers = { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'Content-Type': 'application/json' };
+  let res;
+  try {
+    res = await fetch(API + '/graphql', { method: 'POST', cache: 'no-store', headers, body: JSON.stringify({ query, variables: variables || {} }) });
+  } catch (e) { const er = new Error('Нет связи с GitHub. Проверьте интернет.'); er.network = true; throw er; }
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const er = new Error((data && data.message) || ('Ошибка ' + res.status)); er.status = res.status; er.data = data; throw er;
   }
-  let done = 0;
-  const queue = jobs.slice();
+  if (data && data.errors && data.errors.length && !(data.data && data.data.repository)) {
+    const er = new Error(data.errors[0].message || 'Ошибка GraphQL'); er.status = 400; er.data = data; throw er;
+  }
+  return data;
+}
+const GQL_BATCH = 80, GQL_CONC = 4, REST_BLOB_WORKERS = 12;
+async function fetchBlobsGraphql(shas, onEach) {
+  const missing = [];
+  const batches = [];
+  for (let i = 0; i < shas.length; i += GQL_BATCH) batches.push(shas.slice(i, i + GQL_BATCH));
+  let next = 0;
   async function worker() {
-    while (queue.length) {
-      const { c, f } = queue.shift();
-      let text = cache[f.sha];
-      if (text == null) text = await gh(`${R}/git/blobs/${f.sha}`, { raw: true });
-      keep[f.sha] = text;
-      let data; try { data = JSON.parse(text); } catch (e) { data = null; }
-      if (data) { stripPrivate(data); result[c].push({ coll: c, path: f.path, name: f.name, sha: f.sha, data }); }
-      onProgress && onProgress(++done, jobs.length);
+    while (next < batches.length) {
+      const batch = batches[next++];
+      const vars = { owner: OWNER, repo: REPO };
+      const decls = ['$owner: String!', '$repo: String!'];
+      const fields = [];
+      batch.forEach((sha, i) => {
+        decls.push(`$o${i}: GitObjectID!`);
+        vars['o' + i] = sha;
+        fields.push(`b${i}: object(oid: $o${i}) { ... on Blob { oid isTruncated text } }`);
+      });
+      const query = `query(${decls.join(', ')}) { repository(owner: $owner, name: $repo) { ${fields.join(' ')} } }`;
+      let payload;
+      try { payload = await ghGraphql(query, vars); }
+      catch (e) { missing.push(...batch); continue; }
+      const repo = payload && payload.data && payload.data.repository;
+      batch.forEach((sha, i) => {
+        const blob = repo && repo['b' + i];
+        if (blob && typeof blob.text === 'string' && !blob.isTruncated && (!blob.oid || blob.oid === sha)) onEach(sha, blob.text);
+        else missing.push(sha);
+      });
     }
   }
-  await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+  if (batches.length) await Promise.all(Array.from({ length: Math.min(GQL_CONC, batches.length) }, worker));
+  return missing;
+}
+async function fetchBlobsRest(shas, onEach) {
+  const queue = shas.slice();
+  async function worker() {
+    while (queue.length) {
+      const sha = queue.shift();
+      const text = await gh(`${R}/git/blobs/${sha}`, { raw: true });
+      onEach(sha, text);
+    }
+  }
+  const n = Math.min(REST_BLOB_WORKERS, Math.max(1, queue.length));
+  if (queue.length) await Promise.all(Array.from({ length: n }, worker));
+}
+async function listPublicJsonFiles() {
+  const groups = await Promise.all(PUBLIC_COLLS.map(async c => {
+    let list = await gh(`${R}/contents/content/${COLLS[c].dir}?ref=${encodeURIComponent(BRANCH)}`);
+    if (!Array.isArray(list)) list = [];
+    // Contents API отдаёт не больше 1000 файлов; если упрёмся в потолок — берём git tree.
+    if (list.length >= 1000) {
+      const tree = await gh(`${R}/git/trees/${encodeURIComponent(BRANCH)}?recursive=1`);
+      const prefix = `content/${COLLS[c].dir}/`;
+      list = ((tree && tree.tree) || []).filter(e => e.type === 'blob' && String(e.path || '').startsWith(prefix) && !String(e.path).slice(prefix.length).includes('/'))
+        .map(e => ({ type: 'file', name: e.path.slice(prefix.length), path: e.path, sha: e.sha }));
+    }
+    return list.filter(f => f.type === 'file' && String(f.name || '').endsWith('.json')).map(f => ({ c, f }));
+  }));
+  return groups.flat();
+}
+async function loadAll(onProgress) {
+  const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  await migrateLegacyCache();
+  const procP = loadProcurement();
+  procP.catch(() => {});
+  const jobs = await listPublicJsonFiles();
+  const texts = await cacheGetMany(jobs.map(j => j.f.sha));
+  let done = 0, cached = 0, fetched = 0, usedGraphql = false;
+  const bump = () => { onProgress && onProgress(done, jobs.length); };
+  const need = [];
+  for (const { f } of jobs) {
+    if (texts[f.sha] != null) { cached++; done++; }
+    else need.push(f.sha);
+  }
+  bump();
+  const onEach = (sha, text) => { texts[sha] = text; fetched++; done++; bump(); };
+  let still = need.slice();
+  if (still.length) {
+    usedGraphql = true;
+    still = await fetchBlobsGraphql(still, onEach);
+  }
+  if (still.length) await fetchBlobsRest(still, onEach);
+  const result = { spindles: [], products: [], catalog: [], machines: [] };
+  const keep = {};
+  for (const { c, f } of jobs) {
+    const text = texts[f.sha];
+    if (text == null) continue;
+    keep[f.sha] = text;
+    let data; try { data = JSON.parse(text); } catch (e) { data = null; }
+    if (data) { stripPrivate(data); result[c].push({ coll: c, path: f.path, name: f.name, sha: f.sha, data }); }
+  }
   for (const c of PUBLIC_COLLS) result[c].sort((a, b) => skuNum(a) - skuNum(b) || a.name.localeCompare(b.name));
   S.items = result;
-  await loadProcurement();
+  await procP;
   S.items.machines = machinesFromProcurement();
   S.loaded = true;
-  writeCache(keep);
+  await cachePutMany(keep);
+  await cachePrune(Object.keys(keep));
+  await writeSnapshot();
+  const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  S.loadStats = { ms: Math.round(t1 - t0), files: jobs.length, cached, fetched, usedGraphql, machines: S.items.machines.length };
 }
 
 const titleOf = it => String(it.data[COLLS[it.coll].titleKey] || it.data.title || it.data.model || it.data.name || '(без названия)');
@@ -347,6 +538,7 @@ function matches(it, q) {
 
 /* ---------------- экран входа ---------------- */
 function viewLogin(msg) {
+  S.view = 'login';
   const inp = h('input', { type: 'password', placeholder: 'Вставьте токен GitHub', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const err = h('div', { class: 'msg err', style: msg ? '' : 'display:none', text: msg || '' });
   const btn = h('button', { class: 'primary', style: 'width:100%;margin-top:12px' }, 'Войти');
@@ -377,39 +569,95 @@ function viewLogin(msg) {
 }
 
 /* ---------------- список ---------------- */
+let loadSeq = 0;
+function applySnapshot(snap) {
+  S.items = snap.items;
+  S.procurement = snap.procurement;
+  S.procSha = snap.procSha;
+  S.loaded = true;
+}
 async function openList() {
-  $app.replaceChildren(h('div', { class: 'wrap center', style: 'margin-top:20vh' }, h('div', { id: 'prog' }, h('span', { class: 'spin' }), 'Загружаю карточки…')));
+  const seq = ++loadSeq;
+  S.view = 'list';
+  let painted = false;
+  if (S.loaded) { viewList(); painted = true; }
+  else {
+    try {
+      const snap = await readSnapshot();
+      if (seq !== loadSeq) return;
+      if (snap) { applySnapshot(snap); viewList(); painted = true; }
+    } catch (e) {}
+  }
+  if (!painted) {
+    $app.replaceChildren(h('div', { class: 'wrap center', style: 'margin-top:20vh' }, h('div', { id: 'prog' }, h('span', { class: 'spin' }), 'Загружаю карточки…')));
+  } else {
+    const bar = document.getElementById('loadbar');
+    if (bar) { bar.style.display = ''; bar.textContent = 'Обновляю список…'; }
+  }
   try {
-    await loadAll((d, n) => { const p = document.getElementById('prog'); if (p) p.lastChild.textContent = `Загружаю карточки… ${d} из ${n}`; });
+    await loadAll((d, n) => {
+      const p = document.getElementById('prog'); if (p && p.lastChild) p.lastChild.textContent = `Загружаю карточки… ${d} из ${n}`;
+      const bar = document.getElementById('loadbar'); if (bar) bar.textContent = `Обновляю список… ${d} из ${n}`;
+    });
   } catch (e) {
+    if (seq !== loadSeq) return;
     if (e.status === 401) { clearToken(); viewLogin(explain(e)); return; }
+    if (painted && S.loaded) {
+      viewList();
+      const wrap = $app.querySelector('.wrap');
+      if (wrap) wrap.prepend(h('div', { class: 'msg err', text: explain(e) }));
+      return;
+    }
     $app.replaceChildren(h('div', { class: 'wrap' }, h('div', { class: 'msg err', text: explain(e) }), h('button', { onclick: openList }, 'Повторить'), ' ', h('button', { class: 'danger', onclick: logout }, 'Выйти')));
     return;
   }
-  viewList();
+  if (seq !== loadSeq) return;
+  if (S.view === 'list') viewList();
 }
 function logout() { if (confirm('Выйти? Токен будет удалён из этого браузера.')) { clearToken(); viewLogin(); } }
 
 function viewList() {
+  S.view = 'list';
   const q = S.query.trim();
   const search = h('input', { type: 'text', placeholder: 'Поиск: название, артикул, «станки»…', value: S.query, autocomplete: 'off', enterkeyhint: 'search' });
+  const loadbar = h('div', { id: 'loadbar', class: 'msg info', style: 'display:none' });
   const body = h('div');
+  let renderGen = 0;
+  function appendChunked(nodes) {
+    const gen = ++renderGen;
+    const CHUNK = 48;
+    let i = 0;
+    function pump() {
+      if (gen !== renderGen) return;
+      const frag = document.createDocumentFragment();
+      const end = Math.min(i + CHUNK, nodes.length);
+      for (; i < end; i++) frag.append(nodes[i]);
+      body.append(frag);
+      if (i < nodes.length) requestAnimationFrame(pump);
+    }
+    pump();
+  }
   function renderRows() {
+    renderGen++;
     body.replaceChildren();
     const qq = S.query.trim();
     if (qq) {
       let total = 0;
+      const nodes = [];
       for (const c of COLL_ORDER) {
         const found = S.items[c].filter(it => matches(it, qq));
         if (!found.length) continue;
         total += found.length;
-        body.append(h('div', { class: 'grp', text: `${COLLS[c].label} — ${found.length}` }), ...found.map(row));
+        nodes.push(h('div', { class: 'grp', text: `${COLLS[c].label} — ${found.length}` }), ...found.map(row));
       }
       if (!total) body.append(h('div', { class: 'card center', text: 'Ничего не найдено' }));
+      else appendChunked(nodes);
     } else {
       const c = S.tab;
-      if (c !== 'machines') body.append(h('button', { class: 'primary', style: 'width:100%', onclick: () => openEditor(null, c) }, '＋ ' + COLLS[c].newLabel));
-      body.append(...S.items[c].map(row));
+      const nodes = [];
+      if (c !== 'machines') nodes.push(h('button', { class: 'primary', style: 'width:100%', onclick: () => openEditor(null, c) }, '＋ ' + COLLS[c].newLabel));
+      nodes.push(...S.items[c].map(row));
+      appendChunked(nodes);
     }
   }
   function row(it) {
@@ -429,7 +677,7 @@ function viewList() {
     }
     const photo = (d.photos && d.photos[0]) || d.img || '';
     return h('div', { class: 'row', onclick: () => openEditor(it) },
-      photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy' }) : h('div', { class: 'noimg' }),
+      photo ? h('img', { src: rawUrl(photo), alt: '', loading: 'lazy', decoding: 'async' }) : h('div', { class: 'noimg' }),
       h('div', { class: 't' }, h('b', {}, titleOf(it)),
         h('div', { class: 's' },
           `арт. ${d.sku || 'присвоится'} · ${d.priceOnRequest ? 'цена по запросу' : fmtRub(d.price)}`,
@@ -445,7 +693,7 @@ function viewList() {
   $app.replaceChildren(
     h('div', { class: 'top' }, h('h1', { text: 'Товары сайта' }), h('div', { class: 'btns' },
       h('button', { class: 'small', onclick: viewRequisites }, 'Реквизиты'), h('button', { class: 'small', onclick: openList }, 'Обновить'), h('button', { class: 'small', onclick: logout }, 'Выйти'))),
-    h('div', { class: 'wrap' }, search, tabs, body));
+    h('div', { class: 'wrap' }, loadbar, search, tabs, body));
 }
 
 /* ---------------- редактор ---------------- */
@@ -693,6 +941,7 @@ function openMachineEditor(item) {
     }
   }
   saveBtn.addEventListener('click', doSave);
+  S.view = 'editor';
   const back = () => { if (dirty && !confirm('Есть несохранённые правки. Выйти без сохранения?')) return; dirty = false; viewList(); };
   $app.replaceChildren(
     h('div', { class: 'top' }, h('button', { class: 'small', onclick: back }, '← К списку'), h('h1', { text: 'Станок' })),
@@ -872,7 +1121,7 @@ function openEditor(item, coll) {
       // 4) обновить локальные данные
       if (wasNew) { item = { coll, path, name: path.split('/').pop(), sha: jsonSha, data: finalObj }; S.items[coll].push(item); }
       else { item.sha = jsonSha; item.data = finalObj; }
-      const c = readCache(); try { c[jsonSha] = JSON.stringify(finalObj, null, 2) + '\n'; writeCache(c); } catch (e) {}
+      try { await cachePut(jsonSha, JSON.stringify(finalObj, null, 2) + '\n'); await writeSnapshot(); } catch (e) {}
       Object.assign(d, finalObj);
       photos.setSaved();
       const sku = finalObj.sku || d.sku;
@@ -894,6 +1143,7 @@ function openEditor(item, coll) {
   }
   saveBtn.addEventListener('click', doSave);
 
+  S.view = 'editor';
   const back = () => { if (dirty && !confirm('Есть несохранённые правки. Выйти без сохранения?')) return; dirty = false; viewList(); };
   $app.replaceChildren(
     h('div', { class: 'top' }, h('button', { class: 'small', onclick: back }, '← К списку'), h('h1', { text: item ? 'Карточка' : C.newLabel })),
@@ -939,6 +1189,7 @@ function reqProblems(r) {
   return out;
 }
 async function viewRequisites() {
+  S.view = 'req';
   $app.replaceChildren(h('div', { class: 'wrap center', style: 'margin-top:20vh' }, h('span', { class: 'spin' }), 'Загружаю реквизиты…'));
   let cur, data;
   try {
@@ -1003,6 +1254,7 @@ async function viewRequisites() {
   if (!token) { viewLogin(); return; }
   await openList();
 })();
+
 </script>
 </body>
 </html>
