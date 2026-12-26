@@ -531,10 +531,41 @@ function hayOf(it) {
   const d = it.data, proc = procOf(d.sku);
   return norm([COLLS[it.coll].hay, titleOf(it), d.name, d.short, d.desc, d.sku, d.brand, catLabel(it), d.model, d.category, d.slug, proc.notes].join(' '));
 }
-function matches(it, q) {
-  const hay = hayOf(it);
-  return norm(q).split(/\s+/).filter(Boolean).every(t => hay.includes(t) || (t.length >= 5 && hay.includes(t.slice(0, -2))));
+/* SEARCH_BEGIN */
+function queryTokens(q) { return norm(q).split(/\s+/).filter(Boolean); }
+function isDigitToken(t) { return /^\d+$/.test(t); }
+function skuIdKeys(it) {
+  const d = (it && it.data) || {};
+  return [d.sku, d.id, d.slug, it && it.sku].filter(v => v != null && String(v) !== '').map(v => norm(v));
 }
+function numericTokenMatch(it, t) { return skuIdKeys(it).some(k => k.includes(t)); }
+function textTokenMatch(hay, t) {
+  if (hay.includes(t)) return true;
+  // Обрезка двух последних букв — для русских форм («станки» → «стан»), не для цифр артикула.
+  return t.length >= 5 && !isDigitToken(t) && hay.includes(t.slice(0, -2));
+}
+function matches(it, q) {
+  const tokens = queryTokens(q);
+  if (!tokens.length) return true;
+  // Чисто числовой запрос — артикул/id: точное или подстрочное совпадение, без «нечёткого» 30577 → 305.
+  if (tokens.every(isDigitToken)) return tokens.every(t => numericTokenMatch(it, t));
+  const hay = hayOf(it);
+  return tokens.every(t => isDigitToken(t) ? (hay.includes(t) || numericTokenMatch(it, t)) : textTokenMatch(hay, t));
+}
+function searchRank(it, q) {
+  const tokens = queryTokens(q);
+  if (!tokens.length) return 9;
+  const keys = skuIdKeys(it);
+  const joined = tokens.join('');
+  if (keys.some(k => k === joined || tokens.indexOf(k) >= 0)) return 0;
+  if (tokens.every(isDigitToken) && keys.some(k => tokens.some(t => k.startsWith(t) || k.includes(t)))) return 1;
+  const title = norm(titleOf(it));
+  const nq = tokens.join(' ');
+  if (title === nq) return 2;
+  if (title.includes(nq)) return 3;
+  return 4;
+}
+/* SEARCH_END */
 
 /* ---------------- экран входа ---------------- */
 function viewLogin(msg) {
@@ -645,7 +676,7 @@ function viewList() {
       let total = 0;
       const nodes = [];
       for (const c of COLL_ORDER) {
-        const found = S.items[c].filter(it => matches(it, qq));
+        const found = S.items[c].filter(it => matches(it, qq)).sort((a, b) => searchRank(a, qq) - searchRank(b, qq) || skuNum(a) - skuNum(b) || String(a.name || '').localeCompare(String(b.name || '')));
         if (!found.length) continue;
         total += found.length;
         nodes.push(h('div', { class: 'grp', text: `${COLLS[c].label} — ${found.length}` }), ...found.map(row));
